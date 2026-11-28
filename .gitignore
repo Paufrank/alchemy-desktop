@@ -12,5 +12,6 @@ aimp_alchemy.dll
 # Logs & local debug artifacts
 *.log
 *.png
+!docs/screenshots/*.png
 .vs/
 *.user

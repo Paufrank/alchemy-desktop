@@ -1,77 +1,132 @@
-# Alchemy Desktop — Live Wallpaper *(by yar_ep)*
+<div align="center">
 
-Ностальгические живые аудиореактивные обои рабочего стола Windows на базе легендарной визуализации **Alchemy** из Windows Media Player 10/11 (порт AIMP `aimp_alchemy.dll` / WMP Legacy Visualizers) с GPU-апскейлером (Direct3D 11 HLSL + DirectComposition), нативной поддержкой Windows 11 24H2/25H2+, стеклянной панелью управления в духе WMP Aero и мгновенным переключением языков **RU / EN**.
+# Alchemy Desktop
 
-> **English summary:** Created **by yar_ep** as a nostalgic Windows Media Player 10/11 × Frutiger Aero tribute. Lightweight, zero-dependency (.NET Framework 4.x x64, pure Win32/COM) live desktop wallpaper host for **Alchemy** with a GPU HLSL upscaler (Nearest / Bilinear / Catmull-Rom Bicubic / Bicubic + CAS), post-FX (Glow, Brightness, Contrast, Saturation), monitor-Hz VSync pacing, WASAPI Loopback FFT + 6 oscillation modes, embedded live mini-viewport + stereo VU meters, quick mood presets, instant **RU / EN** UI switching, and native Windows 11 24H2/25H2+ `Progman` / DirectComposition presentation.
+**Nostalgic Windows Media Player Alchemy Live Wallpaper • by yar_ep**
+
+*Ностальгические живые аудиореактивные обои рабочего стола Windows на базе легендарной визуализации Alchemy (WMP 10/11) с GPU-апскейлером и стеклянными контролами в стиле Frutiger Aero.*
+
+<p>
+  <a href="https://github.com/Paufrank/alchemy-desktop/releases/latest">
+    <img src="https://img.shields.io/badge/Release-v2.1.0-1f8ef1?style=for-the-badge" alt="Release v2.1.0" />
+  </a>
+  <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20(24H2%2B)-0078D6?style=for-the-badge&logo=windows" alt="Windows 10 / 11 (24H2+)" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-22c55e?style=for-the-badge" alt="License MIT" />
+  </a>
+  <img src="https://img.shields.io/badge/Dependencies-Zero%20(Pure%20.NET%204.x)-38bdf8?style=for-the-badge" alt="Zero Dependencies" />
+</p>
+
+<h3>
+  <a href="https://github.com/Paufrank/alchemy-desktop/releases/latest/download/AlchemyWallpaper.exe">⬇ Download AlchemyWallpaper.exe (v2.1.0 · x64)</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/Paufrank/alchemy-desktop/releases/latest">Release Notes</a>
+</h3>
+
+<sub>
+  <strong>SHA-256:</strong> <code>0CC4201FEEE8399257E10DD7CCFC98D14988DB80E593B60A443B9601AF9A8834</code><br/>
+  <em>SmartScreen note:</em> Because this portable open-source executable is unsigned, Windows Defender SmartScreen may show a warning on first launch — click <strong>More info → Run anyway</strong> (<em>Подробнее → Выполнить в любом случае</em>), or verify the SHA-256 / compile from source in one command via <code>.\build.ps1</code>.
+</sub>
+
+</div>
 
 ---
 
-## Возможности / Features
+## Showcase / Скриншоты
 
-- **Ностальгический интерфейс WMP 10/11 × Frutiger Aero Obsidian Glass:**
-  - Встроенное живое окно предпросмотра (`AlchemyMiniViewport`) с отражением стекла, телеметрией (`Hz • D3D11`) и живыми стерео-индикаторами уровня **VU (L / R)**.
-  - Классическая стеклянная кнопка-сфера Play/Pause, 4 быстрых пресета настроения (*Классика*, *Неон*, *Релакс*, *Импульс*) и 3 вкладки без лишнего скролла.
-  - Мгновенное переключение интерфейса и трея **RU | EN** прямо в шапке окна (выбор сохраняется в `settings.ini`).
-  - Фирменная многослойная иконка-сфера (`AlchemyWallpaper.ico`: 16 / 32 / 48 / 256 px), встраиваемая в EXE.
-- **Windows 11 24H2 / 25H2+ (`WS_EX_NOREDIRECTIONBITMAP` Progman)** и классический Windows 10/11 (`<= 23H2`) — нативный рендеринг через **DirectComposition + DXGI Flip-Discard SwapChain** (`DXGI_ALPHA_MODE_IGNORE`) поверх `WorkerW` и строго под иконками `SHELLDLL_DefView`.
-- **GPU-апскейлер и пост-обработка (D3D11 HLSL `vs_4_0`/`ps_4_0`):**
-  - 4 режима масштабирования: `Nearest`, `Bilinear`, `Bicubic` (4×4 Catmull-Rom), `Bicubic + CAS` (Contrast Adaptive Sharpening).
-  - Живые ползунки: масштаб рендера (25%–100%), резкость апскейла, свечение (Glow), яркость, контраст, насыщенность.
-- **Плавная синхронизация с герцовкой монитора (выделенный поток рендера):**
-  - `VSync (герцовка монитора)`, `VSync / 2`, `60 FPS`, `30 FPS`, `15 FPS` с автоопределением частоты дисплея (`EnumDisplaySettings` + `DwmFlush`).
-- **Звук и 6 режимов осцилляции:**
-  - WASAPI Loopback (захват системного звука без микрофона + 512-точечный Hann FFT).
-  - 6 режимов: Авто (звук ПК + плавный фон в тишине), Только звук ПК, Релакс (`AmbientChill`), Ритм и бас (`SynthPulse`), Шторм (`ElectricStorm`), Гармония (`HarmonicLissajous`).
-  - Ползунки усиления, сглаживания спектра, скорости, энергии осцилляции и таймаута тишины.
-- **Ноль внешних зависимостей:** компилируется встроенным `csc.exe` (.NET Framework 4.x x64), без NuGet и без Visual Studio.
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/ui_en_visuals.png" alt="Alchemy Desktop Aero UI (English)" width="100%" /><br/>
+      <sub><b>WMP 10/11 × Frutiger Aero Glass Deck (EN)</b> — live mini-viewport, stereo VU meter, GPU upscaler &amp; mood presets</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/ui_ru_visuals.png" alt="Alchemy Desktop Aero UI (Russian)" width="100%" /><br/>
+      <sub><b>Интерфейс на русском языке (RU)</b> — мгновенное переключение <code>RU | EN</code> прямо в шапке окна и в трее</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/ui_ru_system.png" alt="System and Tribute Tab" width="100%" /><br/>
+      <sub><b>System &amp; Tribute Tab</b> — fullscreen auto-pause, Windows autostart (minimized to tray) &amp; <code>yar_ep</code> WMP tribute</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/alchemy_preview.png" alt="Live Alchemy Desktop Wallpaper Frame" width="100%" /><br/>
+      <sub><b>Live Alchemy Frame</b> — D3D11 HLSL Catmull-Rom Bicubic + CAS + Glow rendered behind desktop icons</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## Структура проекта / Project Layout
+## Features / Возможности
+
+- **Native Windows 11 24H2 / 25H2+ & Windows 10 Desktop Integration**
+  - Renders directly via **DirectComposition + DXGI Flip-Discard SwapChain** (`DXGI_ALPHA_MODE_IGNORE`) onto a `WS_EX_NOREDIRECTIONBITMAP` child of `Progman`, strictly behind `SHELLDLL_DefView` icons and above `WorkerW` (with automatic fallback for classic Win10/11 `<= 23H2` desktops).
+- **D3D11 HLSL GPU Upscaler & Real-Time Post-FX (`vs_4_0` / `ps_4_0`)**
+  - **4 Upscale Modes:** `Nearest`, `Bilinear`, `Bicubic` (4×4 Catmull-Rom), and `Bicubic + CAS` (Contrast Adaptive Sharpening).
+  - **Live Controls:** Render Scale (`25%–100%`), CAS Sharpen, 9-tap Bloom/Glow, Brightness, Contrast, Saturation.
+- **Monitor-Hz VSync Render Thread**
+  - Dedicated background render loop with automatic display refresh detection (`EnumDisplaySettings` + `DwmFlush`): **VSync (Monitor Hz)**, **VSync / 2**, **60 FPS**, **30 FPS**, **15 FPS**.
+- **WASAPI Loopback Audio + 6 Oscillation Modes**
+  - Captures system audio directly via pure-COM WASAPI Loopback + 512-point Hann radix-2 FFT (no microphone required).
+  - **6 Modes:** `Auto` (PC audio + organic fallback in silence), `System Only`, `Ambient Chill`, `Synth Pulse`, `Electric Storm`, `Harmonic Lissajous`, with live Audio Gain, Spectrum Smoothing, Speed, Energy, and Silence Timeout sliders.
+- **Nostalgic WMP 10/11 × Frutiger Aero Glass UI (`RU | EN`)**
+  - Embedded live `AlchemyMiniViewport` with glass reflection, HUD telemetry (`Hz • D3D11`), and live dual-channel **L / R stereo VU meters**.
+  - Iconic glowing sapphire Play/Pause orb, **4 Quick Mood Presets** (*Classic WMP*, *Neon Crisp*, *Midnight Chill*, *Electric Pulse*), instant **RU / EN** switcher (UI + tray menu), and multi-resolution (`16/32/48/256 px`) glossy orb `.ico`.
+- **Zero External Dependencies**
+  - Pure `.NET Framework 4.x` (x64, C# 5.0) + Win32/COM P/Invoke — compiles directly with Windows' built-in `csc.exe`, zero NuGet packages, no Visual Studio required.
+
+---
+
+## Project Layout & Cross-Platform Porting / Структура и портирование
 
 ```text
-alchemy-wallpaper/
+alchemy-desktop/
 ├── src/
-│   ├── Core/                  # Платформонезависимое ядро: настройки, L10n (RU/EN), интерфейсы, AudioEngine + FFT
-│   ├── Platform/Windows/      # Win32/COM, AlchemyPluginHost, D3D11/HLSL/DComp, DesktopWallpaperHost
-│   ├── UI/                    # AeroControls, ControlPanelForm (WMP Aero Glass) и TrayController
-│   └── Program.cs             # Точка входа, CLI-флаги, single-instance, --self-test, --capture-ui
-├── AlchemyWallpaper.manifest  # Win8/10/11 supportedOS + PerMonitorV2 DPI
-├── AlchemyWallpaper.ico       # Автогенерируемая иконка-сфера (16/32/48/256 px)
-├── build.ps1                  # Генерация .ico и сборка в единый portable AlchemyWallpaper.exe
-├── PORTING.md                 # План портирования на Linux и macOS
-└── extracted/                 # Локально распакованный aimp_alchemy.dll (не коммитится в git)
+│   ├── Core/                  # Platform-agnostic core: AppSettings, L10n (RU/EN), interfaces, AudioEngine + FFT
+│   ├── Platform/Windows/      # Win32/COM, AlchemyPluginHost, D3D11/HLSL/DComp presenter, DesktopWallpaperHost
+│   ├── UI/                    # AeroControls, ControlPanelForm (WMP Aero Glass) & TrayController
+│   └── Program.cs             # Entry point, single-instance wakeup, CLI flags (--self-test, --capture-ui)
+├── docs/screenshots/          # Curated UI & Alchemy showcase screenshots
+├── AlchemyWallpaper.manifest  # Win8/10/11 supportedOS + PerMonitorV2 DPI manifest
+├── AlchemyWallpaper.ico       # Multi-resolution orb icon (16/32/48/256 px, generated by build.ps1)
+├── build.ps1                  # Generates .ico and compiles portable AlchemyWallpaper.exe
+├── PORTING.md                 # Architecture & roadmap for Linux (Wayland/X11 + PipeWire) and macOS (Metal)
+└── extracted/                 # Local user-supplied aimp_alchemy.dll (gitignored)
 ```
+
+Interested in bringing Alchemy Desktop to **Linux** or **macOS**? See **[PORTING.md](PORTING.md)** for the clean `src/Core/` abstraction boundaries and platform roadmap.
 
 ---
 
-## Сборка / Build Instructions (Windows x64)
+## Build from Source / Сборка из исходников (Windows x64)
 
-1. Поместите 64-битную библиотеку `aimp_alchemy.dll` (из архива `aimp_alchemy.aimppack`, путь внутри архива `aimp_alchemy/x64/aimp_alchemy.dll`) по пути:
+1. Place the 64-bit `aimp_alchemy.dll` (from `aimp_alchemy.aimppack`, archive path `aimp_alchemy/x64/aimp_alchemy.dll`) at:
    ```text
    extracted\aimp_alchemy\x64\aimp_alchemy.dll
    ```
-2. Запустите скрипт сборки в PowerShell:
+2. Run the build script in PowerShell (uses built-in `.NET Framework 4.x csc.exe` — no SDK install needed):
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\build.ps1
    ```
-3. Готовый автономный файл `AlchemyWallpaper.exe` появится в корне репозитория (`aimp_alchemy.dll` встраивается как ресурс и извлекается в `%LOCALAPPDATA%\AlchemyWallpaper\`).
+3. `AlchemyWallpaper.exe` is built in the repository root with `AlchemyWallpaper.ico`, `AlchemyWallpaper.manifest`, and `aimp_alchemy.dll` embedded.
 
-### Параметры командной строки / CLI Options
+### CLI Options / Параметры командной строки
 
-| Флаг | Назначение |
+| Flag | Description / Назначение |
 | --- | --- |
-| *(без аргументов)* | Прикрепляет живые обои к рабочему столу и открывает панель настроек (при повторном запуске активирует уже открытое окно). |
-| `--minimized` / `-m` | Запуск на рабочем столе свёрнутым в трей (используется для автозапуска Windows). |
-| `--window` / `-w` | Оконный режим предпросмотра. |
-| `--self-test <path.png>` | Полная самопроверка D3D11 + HLSL + DirectComposition + всех 4 режимов апскейла и 6 режимов осцилляции с сохранением кадра в PNG. |
-| `--capture-ui <dir>` | Безголовый экспорт скриншотов панели управления (`ui_ru_visuals.png`, `ui_ru_audio.png`, `ui_ru_system.png`, `ui_en_visuals.png`) с живым кадром Alchemy. |
-| `--install-autostart` / `--uninstall-autostart` | Включить или отключить автозапуск в `HKCU\...\Run`. |
+| *(no args)* | Attaches live wallpaper to the desktop and opens the Aero Control Panel (second launch wakes the existing window). |
+| `--minimized` / `-m` | Starts silently in the system tray (used by Windows Autostart). |
+| `--window` / `-w` | Launches standalone resizable preview window mode. |
+| `--self-test <path.png>` | Exercises D3D11 + HLSL + DirectComposition, all 4 upscale modes, all 6 oscillation modes, and dynamic resize, exporting a verified PNG. |
+| `--capture-ui <dir>` | Headlessly exports UI screenshots (`ui_ru_visuals.png`, `ui_ru_audio.png`, `ui_ru_system.png`, `ui_en_visuals.png`) with a live Alchemy frame. |
+| `--install-autostart` / `--uninstall-autostart` | Adds or removes the `HKCU\...\Run` Windows autostart entry. |
 
 ---
 
-## Авторство и благодарности / Credits & Third-Party Notice
+## Credits & License / Авторство и лицензии
 
-- **Alchemy Desktop** — создано **by yar_ep** (открытый хост живых обоев, GPU-апскейлер, VSync-движок и ностальгический интерфейс WMP Aero).
-- Оригинальная визуализация **Alchemy** — Microsoft / Averett (Windows Media Player 10/11).
-- Порт визуализации для AIMP (`aimp_alchemy.dll`) и **WMP Legacy Visualizers** (MIT) — Raul & Ryan Circelli. Пользователь предоставляет `aimp_alchemy.dll` самостоятельно; бинарный файл исключён из репозитория через `.gitignore`.
+- **Alchemy Desktop** — created by **[yar_ep (Paufrank)](https://github.com/Paufrank/alchemy-desktop)**, released under the **[MIT License](LICENSE)**.
+- Original **Alchemy** visualizer — **Microsoft / Averett** (Windows Media Player 10/11).
+- **WMP Legacy Visualizers** (MIT) & AIMP port (`aimp_alchemy.dll`) — **Ryan Circelli** & **Raul**. The `aimp_alchemy.dll` binary is supplied separately by the user and excluded from this repository via `.gitignore`.
