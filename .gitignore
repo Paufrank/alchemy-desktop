@@ -1,0 +1,16 @@
+# Build outputs
+*.exe
+*.pdb
+*.manifest.tmp
+bin/
+obj/
+
+# Proprietary / third-party binary plugin payload (supplied by user via aimp_alchemy.aimppack)
+extracted/
+aimp_alchemy.dll
+
+# Logs & local debug artifacts
+*.log
+*.png
+.vs/
+*.user
