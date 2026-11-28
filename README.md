@@ -128,5 +128,6 @@ Interested in bringing Alchemy Desktop to **Linux** or **macOS**? See **[PORTING
 ## Credits & License / Авторство и лицензии
 
 - **Alchemy Desktop** — created by **[yar_ep (Paufrank)](https://github.com/Paufrank/alchemy-desktop)**, released under the **[MIT License](LICENSE)**.
+- **AI-assisted development / Соавторство с ИИ:** Built with **Google Antigravity** (Gemini 4 Neon) · Разработано совместно с **Google Antigravity** (Gemini 4 Neon).
 - Original **Alchemy** visualizer — **Microsoft / Averett** (Windows Media Player 10/11).
 - **WMP Legacy Visualizers** (MIT) & AIMP port (`aimp_alchemy.dll`) — **Ryan Circelli** & **Raul**. The `aimp_alchemy.dll` binary is supplied separately by the user and excluded from this repository via `.gitignore`.
