@@ -2,30 +2,30 @@
 
 # Alchemy Desktop
 
-**Nostalgic Windows Media Player Alchemy Live Wallpaper • by yar_ep**
+**100% Open-Source Nostalgic Windows Media Player Alchemy Live Wallpaper • by yar_ep**
 
-*Ностальгические живые аудиореактивные обои рабочего стола Windows на базе легендарной визуализации Alchemy (WMP 10/11) с GPU-апскейлером и стеклянными контролами в стиле Frutiger Aero.*
+*Ностальгические живые аудиореактивные обои рабочего стола Windows на базе собственного открытого C#-движка **Alchemy** (вдохновлённого WMP 10/11) с GPU-апскейлером и стеклянными контролами в стиле Frutiger Aero — без сторонних DLL.*
 
 <p>
   <a href="https://github.com/Paufrank/alchemy-desktop/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v2.1.0-1f8ef1?style=for-the-badge" alt="Release v2.1.0" />
+    <img src="https://img.shields.io/badge/Release-v3.0.0-1f8ef1?style=for-the-badge" alt="Release v3.0.0" />
   </a>
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20(24H2%2B)-0078D6?style=for-the-badge&logo=windows" alt="Windows 10 / 11 (24H2+)" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-MIT-22c55e?style=for-the-badge" alt="License MIT" />
   </a>
-  <img src="https://img.shields.io/badge/Dependencies-Zero%20(Pure%20.NET%204.x)-38bdf8?style=for-the-badge" alt="Zero Dependencies" />
+  <img src="https://img.shields.io/badge/Engine-100%25%20Pure%20C%23%20(Zero%20DLLs)-38bdf8?style=for-the-badge" alt="100% Pure C# Zero DLLs" />
 </p>
 
 <h3>
-  <a href="https://github.com/Paufrank/alchemy-desktop/releases/latest/download/AlchemyWallpaper.exe">⬇ Download AlchemyWallpaper.exe (v2.1.0 · x64)</a>
+  <a href="https://github.com/Paufrank/alchemy-desktop/releases/latest/download/AlchemyWallpaper.exe">⬇ Download AlchemyWallpaper.exe (Latest · x64)</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/Paufrank/alchemy-desktop/releases/latest">Release Notes</a>
+  <a href="https://github.com/Paufrank/alchemy-desktop/releases/latest">Release Notes &amp; SHA-256</a>
 </h3>
 
 <sub>
-  <strong>SHA-256:</strong> <code>0CC4201FEEE8399257E10DD7CCFC98D14988DB80E593B60A443B9601AF9A8834</code><br/>
-  <em>SmartScreen note:</em> Because this portable open-source executable is unsigned, Windows Defender SmartScreen may show a warning on first launch — click <strong>More info → Run anyway</strong> (<em>Подробнее → Выполнить в любом случае</em>), or verify the SHA-256 / compile from source in one command via <code>.\build.ps1</code>.
+  Built automatically via <strong>GitHub Actions</strong> from 100% open-source code with <code>SHA256SUMS.txt</code> attached to every release.<br/>
+  <em>SmartScreen note:</em> Because this portable open-source executable is unsigned, Windows Defender SmartScreen may show a warning on first launch — click <strong>More info → Run anyway</strong> (<em>Подробнее → Выполнить в любом случае</em>), or build directly from a fresh <code>git clone</code> in one command via <code>.\build.ps1</code>.
 </sub>
 
 </div>
@@ -38,7 +38,7 @@
   <tr>
     <td align="center" width="50%">
       <img src="docs/screenshots/ui_en_visuals.png" alt="Alchemy Desktop Aero UI (English)" width="100%" /><br/>
-      <sub><b>WMP 10/11 × Frutiger Aero Glass Deck (EN)</b> — live mini-viewport, stereo VU meter, GPU upscaler &amp; mood presets</sub>
+      <sub><b>WMP 10/11 × Frutiger Aero Glass Deck (EN)</b> — live mini-viewport, active preset HUD, stereo VU meter &amp; GPU upscaler</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/ui_ru_visuals.png" alt="Alchemy Desktop Aero UI (Russian)" width="100%" /><br/>
@@ -52,7 +52,7 @@
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/alchemy_preview.png" alt="Live Alchemy Desktop Wallpaper Frame" width="100%" /><br/>
-      <sub><b>Live Alchemy Frame</b> — D3D11 HLSL Catmull-Rom Bicubic + CAS + Glow rendered behind desktop icons</sub>
+      <sub><b>Pure C# Alchemy Frame</b> — D3D11 HLSL Catmull-Rom Bicubic + CAS + Glow rendered behind desktop icons</sub>
     </td>
   </tr>
 </table>
@@ -61,6 +61,16 @@
 
 ## Features / Возможности
 
+- **100% Open-Source Pure C# Alchemy Engine (v3.0 — Zero Third-Party DLLs!)**
+  - Clean-room MIT implementation in `src/Core/Alchemy/` inspired by classic Windows Media Player Alchemy & Ryan Circelli's MIT WMP Legacy Visualizers:
+    - **5 Classic Presets (with automatic ~30s morphing & instant manual switching):**
+      1. `Atom Balls · Comb Shear` — luminous shaded orbs + stereo lightning ribbons over iconic woven shear trails.
+      2. `Super Star · Stretch Shift` — spectrum-driven rotating geometric star polygons over radial tunnel zoom.
+      3. `Wonder Wave · Vortex` — multi-ribbon stereo waveforms dancing inside a rotational vortex feedback swirl.
+      4. `Bass Bounce · Linear Shift` — rhythmic expanding concentric bass rings & radial spectrum spikes.
+      5. `Shift-O-Scope · Kaleidoscope` — dual-channel Lissajous phase trails wrapped in 4-way kaleidoscope symmetry.
+  - Ultra-fast cached-LUT feedback gather + 5-tap SWAR velvet glow blur (`>400 FPS @ 960×540`, `>110 FPS @ 1920×1080` on CPU) with 60 Hz feedback pacing so 165 Hz displays preserve lush long trails.
+  - **Portable across OSes:** `src/Core/AlchemyCore.csproj` has **zero Win32 / GDI / `System.Drawing` dependencies** and is CI-verified on **Ubuntu Linux (.NET 8)** on every push!
 - **Native Windows 11 24H2 / 25H2+ & Windows 10 Desktop Integration**
   - Renders directly via **DirectComposition + DXGI Flip-Discard SwapChain** (`DXGI_ALPHA_MODE_IGNORE`) onto a `WS_EX_NOREDIRECTIONBITMAP` child of `Progman`, strictly behind `SHELLDLL_DefView` icons and above `WorkerW` (with automatic fallback for classic Win10/11 `<= 23H2` desktops).
 - **D3D11 HLSL GPU Upscaler & Real-Time Post-FX (`vs_4_0` / `ps_4_0`)**
@@ -72,10 +82,11 @@
   - Captures system audio directly via pure-COM WASAPI Loopback + 512-point Hann radix-2 FFT (no microphone required).
   - **6 Modes:** `Auto` (PC audio + organic fallback in silence), `System Only`, `Ambient Chill`, `Synth Pulse`, `Electric Storm`, `Harmonic Lissajous`, with live Audio Gain, Spectrum Smoothing, Speed, Energy, and Silence Timeout sliders.
 - **Nostalgic WMP 10/11 × Frutiger Aero Glass UI (`RU | EN`)**
-  - Embedded live `AlchemyMiniViewport` with glass reflection, HUD telemetry (`Hz • D3D11`), and live dual-channel **L / R stereo VU meters**.
+  - Embedded live `AlchemyMiniViewport` with active preset HUD, glass reflection, telemetry (`Hz • D3D11`), and live dual-channel **L / R stereo VU meters**.
   - Iconic glowing sapphire Play/Pause orb, **4 Quick Mood Presets** (*Classic WMP*, *Neon Crisp*, *Midnight Chill*, *Electric Pulse*), instant **RU / EN** switcher (UI + tray menu), and multi-resolution (`16/32/48/256 px`) glossy orb `.ico`.
-- **Zero External Dependencies**
-  - Pure `.NET Framework 4.x` (x64, C# 5.0) + Win32/COM P/Invoke — compiles directly with Windows' built-in `csc.exe`, zero NuGet packages, no Visual Studio required.
+- **Zero External Dependencies & Automated CI/CD**
+  - Compiles on a fresh `git clone` with Windows' built-in `.NET Framework 4.x csc.exe` — zero NuGet packages, zero third-party binaries, no Visual Studio required.
+  - Automated GitHub Actions workflow builds & self-tests `AlchemyWallpaper.exe` on `windows-latest`, verifies `AlchemyCore.csproj` + smoke tests on `ubuntu-latest`, and publishes signed-hash releases on `v*` tags.
 
 ---
 
@@ -84,33 +95,39 @@
 ```text
 alchemy-desktop/
 ├── src/
-│   ├── Core/                  # Platform-agnostic core: AppSettings, L10n (RU/EN), interfaces, AudioEngine + FFT
-│   ├── Platform/Windows/      # Win32/COM, AlchemyPluginHost, D3D11/HLSL/DComp presenter, DesktopWallpaperHost
-│   ├── UI/                    # AeroControls, ControlPanelForm (WMP Aero Glass) & TrayController
-│   └── Program.cs             # Entry point, single-instance wakeup, CLI flags (--self-test, --capture-ui)
-├── docs/screenshots/          # Curated UI & Alchemy showcase screenshots
-├── AlchemyWallpaper.manifest  # Win8/10/11 supportedOS + PerMonitorV2 DPI manifest
-├── AlchemyWallpaper.ico       # Multi-resolution orb icon (16/32/48/256 px, generated by build.ps1)
-├── build.ps1                  # Generates .ico and compiles portable AlchemyWallpaper.exe
-├── PORTING.md                 # Architecture & roadmap for Linux (Wayland/X11 + PipeWire) and macOS (Metal)
-└── extracted/                 # Local user-supplied aimp_alchemy.dll (gitignored)
+│   ├── Core/
+│   │   ├── Alchemy/               # 100% pure C# MIT Alchemy engine (Palette, Kernels, Effects, Backend)
+│   │   ├── AlchemyCore.csproj     # Portable .NET 8 library project (zero Win32/GDI deps, verified on Linux CI)
+│   │   ├── Interfaces.cs          # IVisualizerBackend, IAudioSignalSource, IFramePresenter, IDesktopSurfaceHost
+│   │   ├── Settings.cs            # AppSettings + INI persistence
+│   │   ├── Localization.cs        # Symmetric RU/EN localization (L10n)
+│   │   └── AudioEngine.cs         # 512-pt Hann FFT + 6 oscillation generators (+ Win32 WASAPI capture)
+│   ├── Platform/Windows/          # Win32/COM, D3D11/HLSL/DComp presenter, DesktopWallpaperHost (+ optional legacy DLL host)
+│   ├── UI/                        # AeroControls, ControlPanelForm (WMP Aero Glass) & TrayController
+│   └── Program.cs                 # Entry point, single-instance wakeup, CLI flags
+├── tests/AlchemyCore.SmokeTest/   # Cross-platform .NET 8 smoke test (runs on Linux & Windows)
+├── .github/workflows/             # Automated Windows EXE build/release + Ubuntu Linux .NET 8 CI
+├── docs/screenshots/              # Curated UI & Alchemy showcase screenshots
+├── AlchemyWallpaper.manifest      # Win8/10/11 supportedOS + PerMonitorV2 DPI manifest
+├── build.ps1                      # Generates .ico and compiles portable AlchemyWallpaper.exe
+└── PORTING.md                     # Architecture & roadmap for Linux (Wayland/X11 + PipeWire) and macOS (Metal)
 ```
 
-Interested in bringing Alchemy Desktop to **Linux** or **macOS**? See **[PORTING.md](PORTING.md)** for the clean `src/Core/` abstraction boundaries and platform roadmap.
+Interested in bringing Alchemy Desktop to **Linux** or **macOS**? The pure C# Alchemy visualization engine (`src/Core/Alchemy/`) already builds and renders natively on Linux — see **[PORTING.md](PORTING.md)** for the thin OS-layer roadmap!
 
 ---
 
 ## Build from Source / Сборка из исходников (Windows x64)
 
-1. Place the 64-bit `aimp_alchemy.dll` (from `aimp_alchemy.aimppack`, archive path `aimp_alchemy/x64/aimp_alchemy.dll`) at:
-   ```text
-   extracted\aimp_alchemy\x64\aimp_alchemy.dll
-   ```
-2. Run the build script in PowerShell (uses built-in `.NET Framework 4.x csc.exe` — no SDK install needed):
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\build.ps1
-   ```
-3. `AlchemyWallpaper.exe` is built in the repository root with `AlchemyWallpaper.ico`, `AlchemyWallpaper.manifest`, and `aimp_alchemy.dll` embedded.
+No third-party DLLs, no NuGet packages, and no Visual Studio required — works straight from a fresh `git clone`:
+
+```powershell
+git clone https://github.com/Paufrank/alchemy-desktop.git
+cd alchemy-desktop
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+`AlchemyWallpaper.exe` is built in the repository root with `AlchemyWallpaper.ico` and `AlchemyWallpaper.manifest` embedded.
 
 ### CLI Options / Параметры командной строки
 
@@ -119,8 +136,10 @@ Interested in bringing Alchemy Desktop to **Linux** or **macOS**? See **[PORTING
 | *(no args)* | Attaches live wallpaper to the desktop and opens the Aero Control Panel (second launch wakes the existing window). |
 | `--minimized` / `-m` | Starts silently in the system tray (used by Windows Autostart). |
 | `--window` / `-w` | Launches standalone resizable preview window mode. |
-| `--self-test <path.png>` | Exercises D3D11 + HLSL + DirectComposition, all 4 upscale modes, all 6 oscillation modes, and dynamic resize, exporting a verified PNG. |
+| `--self-test <path.png>` | Exercises Pure C# Alchemy (all 5 presets) + D3D11 + HLSL + DirectComposition + all 4 upscale modes & 6 oscillation modes + dynamic resize, reporting real FPS and exporting a verified PNG. |
+| `--capture-presets <dir>` | Renders all 5 built-in Alchemy presets to PNG files (`preset_0_atom_balls.png` … `preset_4_shift_o_scope.png`). |
 | `--capture-ui <dir>` | Headlessly exports UI screenshots (`ui_ru_visuals.png`, `ui_ru_audio.png`, `ui_ru_system.png`, `ui_en_visuals.png`) with a live Alchemy frame. |
+| `--legacy-dll <path>` | Optional: loads an external 64-bit `aimp_alchemy.dll` instead of the built-in pure C# engine. |
 | `--install-autostart` / `--uninstall-autostart` | Adds or removes the `HKCU\...\Run` Windows autostart entry. |
 
 ---
@@ -129,5 +148,5 @@ Interested in bringing Alchemy Desktop to **Linux** or **macOS**? See **[PORTING
 
 - **Alchemy Desktop** — created by **[yar_ep (Paufrank)](https://github.com/Paufrank/alchemy-desktop)**, released under the **[MIT License](LICENSE)**.
 - **AI-assisted development / Соавторство с ИИ:** Built with **Google Antigravity** (Gemini 4 Neon) · Разработано совместно с **Google Antigravity** (Gemini 4 Neon).
-- Original **Alchemy** visualizer — **Microsoft / Averett** (Windows Media Player 10/11).
-- **WMP Legacy Visualizers** (MIT) & AIMP port (`aimp_alchemy.dll`) — **Ryan Circelli** & **Raul**. The `aimp_alchemy.dll` binary is supplied separately by the user and excluded from this repository via `.gitignore`.
+- Original **Alchemy** visualizer concept — **Microsoft / Averett** (Windows Media Player 10/11).
+- MIT algorithm reference & community preservation — **Ryan Circelli** (**WMP Legacy Visualizers**, MIT) & **Raul** (AIMP port).

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>AlchemyCore</AssemblyName>
+    <RootNamespace>AlchemyWallpaper.Core</RootNamespace>
+    <DefineConstants>$(DefineConstants);LINUX_PORT</DefineConstants>
+  </PropertyGroup>
+</Project>

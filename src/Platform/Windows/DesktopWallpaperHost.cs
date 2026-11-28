@@ -6,21 +6,24 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using AlchemyWallpaper.Core;
+using AlchemyWallpaper.Core.Alchemy;
 
 namespace AlchemyWallpaper.Platform.Windows
 {
     // Hosts the desktop wallpaper surface (Win11 24H2/25H2 raised Progman + classic Win10 WorkerW)
-    // or standalone preview window, driving Alchemy + GPU upscaler on a dedicated VSync render thread.
+    // or standalone preview window, driving the built-in pure-C# Alchemy engine + GPU upscaler
+    // on a dedicated VSync render thread.
     internal sealed class DesktopWallpaperHost : Form, IDesktopSurfaceHost
     {
         private readonly bool _windowedPreview;
-        private readonly string _dllPath;
+        private readonly string _legacyDllPath;
         private readonly IAudioSignalSource _audio;
         private readonly uint _wmTaskbarCreated;
         private readonly object _renderLock = new object();
 
         private AppSettings _settings;
-        private AlchemyPluginHost _alchemy;
+        private ManagedAlchemyBackend _managedBackend;
+        private AlchemyPluginHost _legacyPlugin;
         private DCompPresenter _dcomp;
         private string _dcompInitInfo;
         private AimpVisualData _visualData = AimpVisualData.Create();
@@ -63,6 +66,19 @@ namespace AlchemyWallpaper.Platform.Windows
             set { _paused = value; }
         }
 
+        public string CurrentEffectName
+        {
+            get
+            {
+                ManagedAlchemyBackend managed = _managedBackend;
+                if (managed != null)
+                    return managed.CurrentPresetName;
+                if (_legacyPlugin != null)
+                    return "Legacy AIMP Alchemy";
+                return ManagedAlchemyBackend.GetPresetName(0);
+            }
+        }
+
         public string ActivePresenterInfo
         {
             get
@@ -79,9 +95,9 @@ namespace AlchemyWallpaper.Platform.Windows
             }
         }
 
-        public DesktopWallpaperHost(string dllPath, IAudioSignalSource audio, AppSettings settings, bool windowedPreview)
+        public DesktopWallpaperHost(string legacyDllPath, IAudioSignalSource audio, AppSettings settings, bool windowedPreview)
         {
-            _dllPath = dllPath;
+            _legacyDllPath = legacyDllPath;
             _audio = audio;
             _settings = settings != null ? settings.Clone() : new AppSettings();
             _windowedPreview = windowedPreview;
@@ -91,7 +107,8 @@ namespace AlchemyWallpaper.Platform.Windows
             if (!windowedPreview)
             {
                 DCompPresenter.TryCreate(out _dcomp, out _dcompInitInfo);
-                Native.LogDebug(string.Format("Presenter init: mode={0} hz={1} info={2}",
+                Native.LogDebug(string.Format("Presenter init: engine={0} mode={1} hz={2} info={3}",
+                    string.IsNullOrEmpty(_legacyDllPath) ? "PureCSharp" : "LegacyDLL",
                     _dcomp != null ? "DComp" : "GDI", _monitorHz, _dcompInitInfo));
             }
 
@@ -216,13 +233,21 @@ namespace AlchemyWallpaper.Platform.Windows
         {
             lock (_renderLock)
             {
-                if (_disposing || _bufW < 64 || _bufH < 64) return;
-                if (_alchemy != null)
+                if (_disposing) return;
+                if (_managedBackend != null)
                 {
-                    _alchemy.Dispose();
-                    _alchemy = null;
+                    _managedBackend.NextPreset();
+                    return;
                 }
-                _alchemy = new AlchemyPluginHost(_dllPath, _bufW, _bufH);
+                if (!string.IsNullOrEmpty(_legacyDllPath) && _bufW >= 64 && _bufH >= 64)
+                {
+                    if (_legacyPlugin != null)
+                    {
+                        _legacyPlugin.Dispose();
+                        _legacyPlugin = null;
+                    }
+                    _legacyPlugin = new AlchemyPluginHost(_legacyDllPath, _bufW, _bufH);
+                }
             }
         }
 
@@ -487,7 +512,15 @@ namespace AlchemyWallpaper.Platform.Windows
                     if (!_dcomp.Resize(_bufW, _bufH, _winW, _winH, out err))
                         Native.LogDebug("DComp init resize failed: " + err);
                 }
-                _alchemy = new AlchemyPluginHost(_dllPath, _bufW, _bufH);
+
+                if (!string.IsNullOrEmpty(_legacyDllPath))
+                {
+                    _legacyPlugin = new AlchemyPluginHost(_legacyDllPath, _bufW, _bufH);
+                }
+                else
+                {
+                    _managedBackend = new ManagedAlchemyBackend(_bufW, _bufH);
+                }
             }
         }
 
@@ -501,7 +534,8 @@ namespace AlchemyWallpaper.Platform.Windows
                 _bufW = newW;
                 _bufH = newH;
                 CreateBackbufferLocked(_bufW, _bufH);
-                if (_alchemy != null) _alchemy.Resize(_bufW, _bufH);
+                if (_managedBackend != null) _managedBackend.Resize(_bufW, _bufH);
+                if (_legacyPlugin != null) _legacyPlugin.Resize(_bufW, _bufH);
             }
             if (_dcomp != null && _bufW > 0 && _bufH > 0 && _winW > 0 && _winH > 0)
             {
@@ -645,21 +679,29 @@ namespace AlchemyWallpaper.Platform.Windows
                 bool needGdiInvalidate = false;
                 lock (_renderLock)
                 {
-                    if (_disposing || _alchemy == null || _memDc == IntPtr.Zero)
+                    if (_disposing || (_managedBackend == null && _legacyPlugin == null) || _dibBits == IntPtr.Zero)
                         break;
 
                     _audio.FillVisualData(ref _visualData, cfg);
-                    _alchemy.Draw(_memDc, ref _visualData);
+                    if (_managedBackend != null)
+                    {
+                        _managedBackend.DrawToBgra(_dibBits, _bufW, _bufH, ref _visualData);
+                    }
+                    else if (_legacyPlugin != null && _memDc != IntPtr.Zero)
+                    {
+                        _legacyPlugin.Draw(_memDc, ref _visualData);
+                        Native.GdiFlush();
+                    }
 
                     if (_dcomp != null && _dcomp.IsReady)
                     {
-                        Native.GdiFlush();
                         int hr = _dcomp.Present(_dibBits, _bufW, _bufH, cfg);
                         if (!_firstPresentLogged)
                         {
                             _firstPresentLogged = true;
-                            Native.LogDebug(string.Format("First DComp Present: hr=0x{0:X8} hlsl={1} win={2}x{3} buf={4}x{5} hz={6}",
-                                hr, _dcomp.ShaderActive, _winW, _winH, _bufW, _bufH, _monitorHz));
+                            Native.LogDebug(string.Format("First DComp Present: hr=0x{0:X8} engine={1} preset=\"{2}\" hlsl={3} win={4}x{5} buf={6}x{7} hz={8}",
+                                hr, _managedBackend != null ? "PureCSharp" : "LegacyDLL", CurrentEffectName,
+                                _dcomp.ShaderActive, _winW, _winH, _bufW, _bufH, _monitorHz));
                         }
                         if (hr < 0 && hr != _lastPresentErrHr)
                         {
@@ -713,7 +755,6 @@ namespace AlchemyWallpaper.Platform.Windows
                     }
                 }
                 double waitedMs = clock.Elapsed.TotalMilliseconds - t0;
-                // Fallback sleep for RDP / headless / DWM-disabled where DwmFlush returns immediately
                 if (!dwmOk || waitedMs < 2.0)
                 {
                     int targetHz = Math.Max(15, _monitorHz > 0 ? _monitorHz : 60);
@@ -822,7 +863,8 @@ namespace AlchemyWallpaper.Platform.Windows
             {
                 // Detach and release DComp/DXGI/D3D11 BEFORE SetParent(Handle, IntPtr.Zero)
                 if (_dcomp != null) { _dcomp.Dispose(); _dcomp = null; }
-                if (_alchemy != null) { _alchemy.Dispose(); _alchemy = null; }
+                if (_managedBackend != null) { _managedBackend.Dispose(); _managedBackend = null; }
+                if (_legacyPlugin != null) { _legacyPlugin.Dispose(); _legacyPlugin = null; }
                 FreeBackbufferLocked();
             }
 

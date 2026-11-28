@@ -1465,6 +1465,7 @@ namespace AlchemyWallpaper.UI
 
         public string BadgeText;
         public bool IsPausedBadge;
+        public string EffectNameText;
         public string HudLeftText;
         public string HudRightText;
         public Color HudRightDotColor;
@@ -1473,6 +1474,7 @@ namespace AlchemyWallpaper.UI
         {
             _controller = controller;
             BadgeText = "LIVE";
+            EffectNameText = string.Empty;
             HudLeftText = "D3D11 + DComp";
             HudRightText = "";
             HudRightDotColor = AeroTheme.CyanGlow;
@@ -1606,8 +1608,9 @@ namespace AlchemyWallpaper.UI
                         }
                     }
 
-                    // Top-left LIVE / PAUSED pill badge
-                    PaintCornerBadge(g, canvas);
+                    // Top-left LIVE / PAUSED pill badge & top-right active effect pill
+                    int leftBadgeRight = PaintCornerBadge(g, canvas);
+                    PaintEffectNameBadge(g, canvas, leftBadgeRight);
 
                     // Bottom HUD telemetry chips
                     PaintHudOverlay(g, canvas);
@@ -1652,7 +1655,7 @@ namespace AlchemyWallpaper.UI
             }
         }
 
-        private void PaintCornerBadge(Graphics g, Rectangle canvas)
+        private int PaintCornerBadge(Graphics g, Rectangle canvas)
         {
             string txt = string.IsNullOrEmpty(BadgeText) ? "LIVE" : BadgeText;
             using (Font bf = new Font("Segoe UI Semibold", 7.5f, FontStyle.Bold))
@@ -1681,6 +1684,55 @@ namespace AlchemyWallpaper.UI
                     g, txt, bf, tr,
                     Color.FromArgb(240, 248, 255),
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+
+                return r.Right;
+            }
+        }
+
+        private void PaintEffectNameBadge(Graphics g, Rectangle canvas, int leftBadgeRight)
+        {
+            if (string.IsNullOrEmpty(EffectNameText))
+                return;
+
+            int maxAvailW = canvas.Right - 8 - (leftBadgeRight + 10);
+            if (maxAvailW < 64)
+                return;
+
+            using (Font ef = new Font("Segoe UI Semibold", 7.75f, FontStyle.Regular))
+            {
+                Size ts = TextRenderer.MeasureText(EffectNameText, ef, new Size(maxAvailW, 18), TextFormatFlags.NoPadding);
+                int w = Math.Min(maxAvailW, ts.Width + 22);
+                int h = 18;
+                Rectangle r = new Rectangle(canvas.Right - 8 - w, canvas.Y + 7, w, h);
+
+                using (GraphicsPath p = AeroTheme.CreateRoundedRect(r.X, r.Y, r.Width, r.Height, 9f))
+                using (SolidBrush bg = new SolidBrush(Color.FromArgb(172, 8, 15, 28)))
+                using (Pen border = new Pen(Color.FromArgb(130, 118, 186, 248), 1f))
+                {
+                    g.FillPath(bg, p);
+                    g.DrawPath(border, p);
+                }
+
+                // Small glowing Alchemy diamond accent
+                float dx = r.X + 9f;
+                float dy = r.Y + r.Height * 0.5f;
+                PointF[] diamond = new PointF[]
+                {
+                    new PointF(dx, dy - 3f),
+                    new PointF(dx + 3f, dy),
+                    new PointF(dx, dy + 3f),
+                    new PointF(dx - 3f, dy)
+                };
+                using (SolidBrush db = new SolidBrush(AeroTheme.GoldAccent))
+                {
+                    g.FillPolygon(db, diamond);
+                }
+
+                Rectangle tr = new Rectangle(r.X + 15, r.Y, Math.Max(10, r.Width - 20), r.Height);
+                TextRenderer.DrawText(
+                    g, EffectNameText, ef, tr,
+                    Color.FromArgb(232, 244, 255),
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
         }
 

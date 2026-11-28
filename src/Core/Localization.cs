@@ -199,8 +199,9 @@ namespace AlchemyWallpaper.Core
             d.Add("chk.autostart", "Автозапуск с Windows (свернуто в трей)");
             d.Add("chk.start_minimized", "Всегда запускать свернутым в трей");
             d.Add("about.title", "Alchemy Desktop · crafted by yar_ep");
-            d.Add("about.desc", "Ностальгический трибьют визуализации Windows Media Player Alchemy: GPU-апскейл (D3D11 + DirectComposition), VSync и живой отклик на системный звук.");
-            d.Add("about.credits", "Оригинал Alchemy: Microsoft & Averett (WMP) · Порт AIMP / WMP Legacy Visualizers: Raul & Ryan Circelli (MIT) · Сборка, D3D11-шейдер, осцилляторы и Aero-интерфейс: yar_ep.");
+            d.Add("about.desc", "100% открытый C#-движок Alchemy без сторонних DLL: трибьют WMP Alchemy с GPU-апскейлом (D3D11 + DirectComposition), VSync и откликом на звук ПК.");
+            d.Add("about.credits", "Оригинал: Microsoft & Averett (WMP) · Справка WMP Legacy Visualizers: Ryan Circelli (MIT) · Чистый C#-движок Alchemy, D3D11-шейдер и Aero UI: yar_ep (MIT).");
+            d.Add("hud.effect", "Эффект");
             d.Add("btn.open_data_folder", "Папка настроек и логов");
 
             // Footer
@@ -320,8 +321,9 @@ namespace AlchemyWallpaper.Core
             d.Add("chk.autostart", "Start with Windows (minimized to tray)");
             d.Add("chk.start_minimized", "Always start minimized to tray");
             d.Add("about.title", "Alchemy Desktop · crafted by yar_ep");
-            d.Add("about.desc", "A nostalgic tribute to Windows Media Player Alchemy: GPU upscaling (D3D11 + DirectComposition), true VSync pacing, and live system audio reactivity.");
-            d.Add("about.credits", "Original Alchemy: Microsoft & Averett (WMP) · AIMP / WMP Legacy Visualizers port: Raul & Ryan Circelli (MIT) · Desktop host, D3D11 shader, oscillators & Aero UI: yar_ep.");
+            d.Add("about.desc", "100% open-source pure C# Alchemy engine (zero external DLLs): nostalgic WMP tribute with D3D11 GPU upscaling, DirectComposition VSync & PC audio.");
+            d.Add("about.credits", "Original Alchemy: Microsoft & Averett (WMP) · WMP Legacy Visualizers reference: Ryan Circelli (MIT) · Pure C# engine, D3D11 shader & Aero UI: yar_ep (MIT).");
+            d.Add("hud.effect", "Effect");
             d.Add("btn.open_data_folder", "Open Settings & Logs");
 
             // Footer

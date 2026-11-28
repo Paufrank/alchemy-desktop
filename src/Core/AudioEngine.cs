@@ -5,9 +5,10 @@ using System.Threading;
 
 namespace AlchemyWallpaper.Core
 {
-    // Pure-COM WASAPI Loopback capture + 512-pt Hann radix-2 FFT + 6 oscillation modes.
+    // Pure-COM WASAPI Loopback capture (Windows) + 512-pt Hann radix-2 FFT + 6 cross-platform oscillation modes.
     public sealed class AudioEngine : IAudioSignalSource
     {
+#if !LINUX_PORT && !NETCOREAPP
         private const int ERender = 0;
         private const int EConsole = 0;
         private const uint CLSCTX_ALL = 23;
@@ -58,14 +59,16 @@ namespace AlchemyWallpaper.Core
             int GetNextPacketSize(out uint pNumFramesInNextPacket);
         }
 
+        private volatile bool _running;
+        private Thread _thread;
+#endif
+
         private readonly object _lock = new object();
         private readonly float[] _ringL = new float[512];
         private readonly float[] _ringR = new float[512];
         private int _ringPos;
         private long _lastSignalTicks;
-        private volatile bool _running;
         private volatile bool _isLiveAudioActive;
-        private Thread _thread;
 
         // Reusable DSP buffers (zero per-frame allocations on the render thread)
         private readonly float[] _liveL = new float[512];
@@ -119,6 +122,7 @@ namespace AlchemyWallpaper.Core
 
             _lastFrameSec = _clock.Elapsed.TotalSeconds;
 
+#if !LINUX_PORT && !NETCOREAPP
             if (startCapture)
             {
                 _running = true;
@@ -128,8 +132,12 @@ namespace AlchemyWallpaper.Core
                 _thread.SetApartmentState(ApartmentState.MTA);
                 _thread.Start();
             }
+#else
+            if (startCapture) { }
+#endif
         }
 
+#if !LINUX_PORT && !NETCOREAPP
         private void CaptureLoop()
         {
             while (_running)
@@ -303,6 +311,30 @@ namespace AlchemyWallpaper.Core
             if (!isFloat && bits == 16) return BitConverter.ToInt16(buf, off) / 32768f;
             if (!isFloat && bits == 32) return BitConverter.ToInt32(buf, off) / 2147483648f;
             return 0f;
+        }
+#endif
+
+        // Cross-platform PCM injection entry point (usable by Linux PipeWire / macOS CoreAudio backends).
+        public void PushStereoSamples(float[] left, float[] right, int count)
+        {
+            if (left == null || right == null || count <= 0) return;
+            int n = Math.Min(count, Math.Min(left.Length, right.Length));
+            float maxAbs = 0f;
+            lock (_lock)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    float l = Clamp1(left[i]);
+                    float r = Clamp1(right[i]);
+                    float a = Math.Abs(l) + Math.Abs(r);
+                    if (a > maxAbs) maxAbs = a;
+                    _ringL[_ringPos] = l;
+                    _ringR[_ringPos] = r;
+                    _ringPos = (_ringPos + 1) & 511;
+                }
+            }
+            if (maxAbs > 0.004f)
+                Interlocked.Exchange(ref _lastSignalTicks, _clock.ElapsedTicks);
         }
 
         public void FillVisualData(ref AimpVisualData vd, AppSettings settings)
@@ -672,9 +704,11 @@ namespace AlchemyWallpaper.Core
 
         public void Dispose()
         {
+#if !LINUX_PORT && !NETCOREAPP
             _running = false;
             if (_thread != null && _thread.IsAlive)
                 _thread.Join(500);
+#endif
         }
     }
 }

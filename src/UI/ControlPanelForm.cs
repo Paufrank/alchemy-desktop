@@ -918,6 +918,7 @@ namespace AlchemyWallpaper.UI
             _lblAudioSourceTitle.ForeColor = AeroTheme.CyanGlow;
             _lblAudioSourceTitle.BackColor = Color.Transparent;
             _lblAudioSourceTitle.Font = new Font("Segoe UI Semibold", 8.5f, FontStyle.Bold);
+            _lblAudioSourceTitle.UseMnemonic = false;
             _lblAudioSourceTitle.AutoEllipsis = true;
 
             _lblAudioSourceDesc = new Label();
@@ -925,6 +926,7 @@ namespace AlchemyWallpaper.UI
             _lblAudioSourceDesc.ForeColor = AeroTheme.TextSecondary;
             _lblAudioSourceDesc.BackColor = Color.Transparent;
             _lblAudioSourceDesc.Font = new Font("Segoe UI", 8f, FontStyle.Regular);
+            _lblAudioSourceDesc.UseMnemonic = false;
             _lblAudioSourceDesc.AutoEllipsis = true;
 
             _audioInfoCard.Controls.Add(_lblAudioSourceTitle);
@@ -959,6 +961,7 @@ namespace AlchemyWallpaper.UI
             _lblSecSystem.ForeColor = AeroTheme.CyanGlow;
             _lblSecSystem.BackColor = Color.Transparent;
             _lblSecSystem.Font = new Font("Segoe UI Semibold", 8.25f, FontStyle.Bold);
+            _lblSecSystem.UseMnemonic = false;
             _pageSystem.Controls.Add(_lblSecSystem);
 
             _tglAutoPause = new AeroToggle();
@@ -1044,6 +1047,7 @@ namespace AlchemyWallpaper.UI
             lbl.ForeColor = AeroTheme.TextSecondary;
             lbl.BackColor = Color.Transparent;
             lbl.Font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
+            lbl.UseMnemonic = false;
             lbl.AutoEllipsis = true;
             return lbl;
         }
@@ -1262,9 +1266,14 @@ namespace AlchemyWallpaper.UI
                 }
                 _transportStateChip.Invalidate();
 
-                // Mini-viewport corner badge + HUD telemetry
+                // Mini-viewport corner badge + active preset badge + HUD telemetry
                 _miniViewport.IsPausedBadge = paused;
                 _miniViewport.BadgeText = paused ? L10n.T(_lang, "preview.paused") : L10n.T(_lang, "preview.live");
+
+                string effectName = _controller.CurrentEffectName;
+                _miniViewport.EffectNameText = !string.IsNullOrEmpty(effectName)
+                    ? string.Format(CultureInfo.InvariantCulture, "{0}: {1}", L10n.T(_lang, "hud.effect"), effectName)
+                    : string.Empty;
 
                 string rendererShort = presenterRaw.IndexOf("GDI", StringComparison.OrdinalIgnoreCase) >= 0 && presenterRaw.IndexOf("D3D", StringComparison.OrdinalIgnoreCase) < 0
                     ? L10n.T(_lang, "status.renderer_gdi")

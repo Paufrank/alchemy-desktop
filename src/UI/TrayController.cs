@@ -33,6 +33,9 @@ namespace AlchemyWallpaper.UI
         bool BlitLivePreview(IntPtr hdc, int width, int height);
         float PeakL { get; }
         float PeakR { get; }
+
+        // v3.0 pure C# Alchemy active effect/preset name
+        string CurrentEffectName { get; }
     }
 
     /// <summary>

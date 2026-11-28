@@ -1,15 +1,11 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-$dll = Join-Path $root 'extracted\aimp_alchemy\x64\aimp_alchemy.dll'
 $manifest = Join-Path $root 'AlchemyWallpaper.manifest'
 $ico = Join-Path $root 'AlchemyWallpaper.ico'
 $srcDir = Join-Path $root 'src'
 $out = Join-Path $root 'AlchemyWallpaper.exe'
 
-if (!(Test-Path $dll)) {
-    throw "Missing $dll"
-}
 if (!(Test-Path $manifest)) {
     throw "Missing $manifest"
 }
@@ -146,7 +142,10 @@ finally {
     $fs.Dispose()
 }
 
-$sources = Get-ChildItem -Path $srcDir -Filter '*.cs' -Recurse | Sort-Object FullName | ForEach-Object { $_.FullName }
+$sources = Get-ChildItem -Path $srcDir -Filter '*.cs' -Recurse |
+    Where-Object { $_.FullName -notmatch '\\(obj|bin)\\' } |
+    Sort-Object FullName |
+    ForEach-Object { $_.FullName }
 if (-not $sources -or $sources.Count -eq 0) {
     throw "No C# source files found under $srcDir"
 }
@@ -156,12 +155,12 @@ if (-not $sources -or $sources.Count -eq 0) {
     /target:winexe `
     /platform:x64 `
     /optimize+ `
+    /unsafe `
     /warn:4 `
     /codepage:65001 `
     "/win32manifest:$manifest" `
     "/win32icon:$ico" `
     "/out:$out" `
-    "/resource:$dll,aimp_alchemy.dll" `
     /r:System.dll `
     /r:System.Drawing.dll `
     /r:System.Windows.Forms.dll `
