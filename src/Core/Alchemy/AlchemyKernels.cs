@@ -1,4 +1,6 @@
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace AlchemyWallpaper.Core.Alchemy
 {
@@ -307,20 +309,38 @@ namespace AlchemyWallpaper.Core.Alchemy
             public double OilAmpYPx;
         }
 
+        private readonly object _asyncLock = new object();
+        private readonly object _buildSerialLock = new object();
+        private int _asyncGen;
+        private volatile bool _hasPending;
+        private int[] _pendingLut;
+        private int[] _pendingLutXY;
+        private int _pendingW;
+        private int _pendingH;
+        private int _pendingGen;
+        private WarpKernelParams _pendingParams;
+        private int[] _recycleLut;
+        private int[] _recycleLutXY;
+
         private int _width;
         private int _height;
         private WarpKernelParams _params;
+        private string _announcedDisplayName;
         private int[] _lut;        // Linear gather indices (sy * w + sx)
         private int[] _lutXY;      // Packed coordinates ((sy << 16) | sx) for zero-IDIV morphing
         private int[] _prevLutXY;  // Packed morph source coordinates
         private int[] _morphLutXY; // Packed current morphed coordinates
-        private int[] _morphLut;   // Linear gather indices during active morph
         private uint[] _temp;
         private int _morphStep;
         private bool _morphActive;
         private int _feedbackTick;
 
         public WarpKernelParams CurrentParams { get { return _params; } }
+
+        public string PendingOrCurrentDisplayName
+        {
+            get { return !string.IsNullOrEmpty(_announcedDisplayName) ? _announcedDisplayName : _params.DisplayName; }
+        }
 
         public void EnsureSize(int width, int height)
         {
@@ -329,13 +349,23 @@ namespace AlchemyWallpaper.Core.Alchemy
             if (_lut != null && _width == width && _height == height) return;
 
             AllocateBuffers(width, height);
-            BuildLut(_lut, _lutXY, _params);
+            BuildLut(_lut, _lutXY, _params, _width, _height);
+            _announcedDisplayName = _params.DisplayName;
         }
 
         public void SetKernel(int width, int height, WarpKernelParams nextParams, bool smoothMorph)
         {
             if (width < 16) width = 16;
             if (height < 16) height = 16;
+
+            // Cancel any in-flight async build cleanly
+            Interlocked.Increment(ref _asyncGen);
+            lock (_asyncLock)
+            {
+                _hasPending = false;
+                _pendingLut = null;
+                _pendingLutXY = null;
+            }
 
             bool resized = (_lut == null || _width != width || _height != height);
             if (resized)
@@ -346,24 +376,152 @@ namespace AlchemyWallpaper.Core.Alchemy
 
             if (smoothMorph)
             {
-                int[] srcXY = _morphActive ? _morphLutXY : _lutXY;
-                Array.Copy(srcXY, _prevLutXY, _width * _height);
+                if (_morphActive)
+                {
+                    int[] tmp = _prevLutXY;
+                    _prevLutXY = _morphLutXY;
+                    _morphLutXY = tmp;
+                }
+                else
+                {
+                    Array.Copy(_lutXY, _prevLutXY, _width * _height);
+                }
                 _params = nextParams;
-                BuildLut(_lut, _lutXY, _params);
+                _announcedDisplayName = _params.DisplayName;
+                BuildLut(_lut, _lutXY, _params, _width, _height);
                 _morphStep = 0;
                 _morphActive = true;
             }
             else
             {
                 _params = nextParams;
-                BuildLut(_lut, _lutXY, _params);
+                _announcedDisplayName = _params.DisplayName;
+                BuildLut(_lut, _lutXY, _params, _width, _height);
                 _morphActive = false;
                 _morphStep = 0;
             }
         }
 
+        // Zero-stall background LUT builder for live 165 Hz transitions (never blocks the render thread!).
+        public void BeginSetKernelAsync(int width, int height, WarpKernelParams nextParams)
+        {
+            if (width < 16) width = 16;
+            if (height < 16) height = 16;
+
+            if (_lut == null || _width != width || _height != height)
+            {
+                SetKernel(width, height, nextParams, false);
+                return;
+            }
+
+            _announcedDisplayName = nextParams.DisplayName;
+            int gen = Interlocked.Increment(ref _asyncGen);
+            int targetW = width;
+            int targetH = height;
+            WarpKernelParams captured = nextParams;
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                lock (_buildSerialLock)
+                {
+                    if (Thread.VolatileRead(ref _asyncGen) != gen) return;
+
+                    int count = targetW * targetH;
+                    int[] buildLut = null;
+                    int[] buildXY = null;
+                    lock (_asyncLock)
+                    {
+                        if (_recycleLut != null && _recycleLut.Length == count)
+                        {
+                            buildLut = _recycleLut;
+                            _recycleLut = null;
+                        }
+                        if (_recycleLutXY != null && _recycleLutXY.Length == count)
+                        {
+                            buildXY = _recycleLutXY;
+                            _recycleLutXY = null;
+                        }
+                    }
+                    if (buildLut == null) buildLut = new int[count];
+                    if (buildXY == null) buildXY = new int[count];
+
+                    BuildLut(buildLut, buildXY, captured, targetW, targetH, true);
+
+                    if (Thread.VolatileRead(ref _asyncGen) != gen) return;
+
+                    lock (_asyncLock)
+                    {
+                        if (Thread.VolatileRead(ref _asyncGen) != gen) return;
+                        _pendingLut = buildLut;
+                        _pendingLutXY = buildXY;
+                        _pendingW = targetW;
+                        _pendingH = targetH;
+                        _pendingGen = gen;
+                        _pendingParams = captured;
+                        _hasPending = true;
+                    }
+                }
+            });
+        }
+
+        private void TryCommitPendingKernel()
+        {
+            if (!_hasPending) return;
+
+            lock (_asyncLock)
+            {
+                if (!_hasPending) return;
+                if (_pendingGen != Thread.VolatileRead(ref _asyncGen) || _pendingW != _width || _pendingH != _height)
+                {
+                    _hasPending = false;
+                    _pendingLut = null;
+                    _pendingLutXY = null;
+                    return;
+                }
+
+                // O(1) reference swap — zero Array.Copy and zero GC allocation on render thread!
+                int[] freeLut = _lut;
+                int[] freeXY;
+                if (_morphActive)
+                {
+                    freeXY = _lutXY;
+                    int[] oldPrev = _prevLutXY;
+                    _prevLutXY = _morphLutXY;
+                    _morphLutXY = oldPrev;
+                }
+                else
+                {
+                    freeXY = _prevLutXY;
+                    _prevLutXY = _lutXY;
+                }
+
+                _lut = _pendingLut;
+                _lutXY = _pendingLutXY;
+                _pendingLut = null;
+                _pendingLutXY = null;
+                _recycleLut = freeLut;
+                _recycleLutXY = freeXY;
+
+                _params = _pendingParams;
+                _announcedDisplayName = _params.DisplayName;
+                _morphStep = 0;
+                _morphActive = true;
+                _hasPending = false;
+            }
+        }
+
         private void AllocateBuffers(int width, int height)
         {
+            Interlocked.Increment(ref _asyncGen);
+            lock (_asyncLock)
+            {
+                _hasPending = false;
+                _pendingLut = null;
+                _pendingLutXY = null;
+                _recycleLut = null;
+                _recycleLutXY = null;
+            }
+
             _width = width;
             _height = height;
             int count = width * height;
@@ -371,7 +529,6 @@ namespace AlchemyWallpaper.Core.Alchemy
             _lutXY = new int[count];
             _prevLutXY = new int[count];
             _morphLutXY = new int[count];
-            _morphLut = new int[count];
             _temp = new uint[count];
             _morphActive = false;
             _morphStep = 0;
@@ -463,14 +620,44 @@ namespace AlchemyWallpaper.Core.Alchemy
             return c;
         }
 
-        private void BuildLut(int[] targetLut, int[] targetXY, WarpKernelParams p)
+        private static void BuildLut(int[] targetLut, int[] targetXY, WarpKernelParams p, int w, int h)
         {
-            int w = _width;
-            int h = _height;
-            int maxIdx = w * h - 1;
-            PrecomputedWarp c = Precompute(p, w, h);
+            BuildLut(targetLut, targetXY, p, w, h, false);
+        }
 
-            for (int y = 0; y < h; y++)
+        private static void BuildLut(int[] targetLut, int[] targetXY, WarpKernelParams p, int w, int h, bool backgroundThread)
+        {
+            PrecomputedWarp c = Precompute(p, w, h);
+            if (w * h >= 250000)
+            {
+                const int strips = 16;
+                ParallelOptions opts = new ParallelOptions();
+                // Reserve half the CPU cores for the 165 Hz render thread when building LUTs in background!
+                opts.MaxDegreeOfParallelism = backgroundThread
+                    ? Math.Max(1, Environment.ProcessorCount / 2)
+                    : Environment.ProcessorCount;
+                Parallel.For(0, strips, opts, delegate(int strip)
+                {
+                    int yStart = (strip * h) / strips;
+                    int yEnd = ((strip + 1) * h) / strips;
+                    WarpKernelParams lp = p;
+                    PrecomputedWarp lc = c;
+                    BuildLutRows(targetLut, targetXY, ref lp, ref lc, yStart, yEnd);
+                });
+            }
+            else
+            {
+                BuildLutRows(targetLut, targetXY, ref p, ref c, 0, h);
+            }
+        }
+
+        private static void BuildLutRows(int[] targetLut, int[] targetXY, ref WarpKernelParams p, ref PrecomputedWarp c, int yStart, int yEnd)
+        {
+            int w = c.W;
+            int h = c.H;
+            int maxIdx = w * h - 1;
+
+            for (int y = yStart; y < yEnd; y++)
             {
                 int rowOff = y * w;
                 for (int x = 0; x < w; x++)
@@ -838,68 +1025,123 @@ namespace AlchemyWallpaper.Core.Alchemy
             y = (int)Math.Round(y - pullY + oy);
         }
 
-        // Executes LUT gather (with zero-IDIV packed-XY morphing) + exact WMP 5-tap SWAR (3*m + c) >> 2 blur.
+        // Executes parallel LUT gather (with fused zero-IDIV packed-XY morphing) + parallel 5-tap SWAR (3*m + c) >> 2 blur.
         public unsafe void ApplyFeedback(uint[] src, uint[] dst, int width, int height)
         {
             if (_lut == null || _temp == null || width != _width || height != _height) return;
             int count = width * height;
             if (src.Length < count || dst.Length < count) return;
 
-            int[] activeLut = _lut;
+            TryCommitPendingKernel();
+
+            bool doMorph = false;
+            int t256 = 256;
+            int inv256 = 0;
             if (_morphActive)
             {
                 _morphStep++;
                 if (_morphStep >= MorphTicks)
                 {
                     _morphActive = false;
-                    activeLut = _lut;
                 }
                 else
                 {
                     float t = (float)Math.Sin((_morphStep / (float)MorphTicks) * (Math.PI * 0.5));
-                    int t256 = (int)(t * 256f + 0.5f);
-                    int inv256 = 256 - t256;
-                    int maxX = width - 1;
-                    int maxY = height - 1;
-                    fixed (int* pPrevXY = _prevLutXY)
-                    fixed (int* pNextXY = _lutXY)
-                    fixed (int* pMorphXY = _morphLutXY)
-                    fixed (int* pOut = _morphLut)
-                    {
-                        // Zero-IDIV coordinate morph using packed (y << 16) | x
-                        for (int i = 0; i < count; i++)
-                        {
-                            int a = pPrevXY[i];
-                            int b = pNextXY[i];
-                            int ax = a & 0xFFFF;
-                            int ay = a >> 16;
-                            int bx = b & 0xFFFF;
-                            int by = b >> 16;
-                            int mx = (ax * inv256 + bx * t256) >> 8;
-                            int my = (ay * inv256 + by * t256) >> 8;
-                            if (mx < 0) mx = 0; else if (mx > maxX) mx = maxX;
-                            if (my < 0) my = 0; else if (my > maxY) my = maxY;
-                            pMorphXY[i] = (my << 16) | mx;
-                            pOut[i] = my * width + mx;
-                        }
-                    }
-                    activeLut = _morphLut;
+                    t256 = (int)(t * 256f + 0.5f);
+                    inv256 = 256 - t256;
+                    doMorph = true;
                 }
             }
 
             _feedbackTick++;
             bool settleDarkFloor = (_feedbackTick & 1) == 0;
+            bool parallel = (count >= 400000);
 
             fixed (uint* pSrc = src)
             fixed (uint* pTmp = _temp)
             fixed (uint* pDst = dst)
-            fixed (int* pLut = activeLut)
+            fixed (int* pLut = _lut)
+            fixed (int* pPrevXY = _prevLutXY)
+            fixed (int* pNextXY = _lutXY)
+            fixed (int* pMorphXY = _morphLutXY)
             {
-                for (int i = 0; i < count; i++)
+                // Pass 1: Fused zero-IDIV Morph + Gather (or straight Gather)
+                if (doMorph)
                 {
-                    pTmp[i] = pSrc[pLut[i]];
+                    int maxX = width - 1;
+                    int maxY = height - 1;
+                    if (parallel)
+                    {
+                        IntPtr ipSrc = (IntPtr)pSrc;
+                        IntPtr ipTmp = (IntPtr)pTmp;
+                        IntPtr ipPrev = (IntPtr)pPrevXY;
+                        IntPtr ipNext = (IntPtr)pNextXY;
+                        IntPtr ipMorph = (IntPtr)pMorphXY;
+                        const int strips = 8;
+                        Parallel.For(0, strips, delegate(int strip)
+                        {
+                            int start = (int)(((long)strip * count) / strips);
+                            int end = (int)(((long)(strip + 1) * count) / strips);
+                            uint* sPtr = (uint*)ipSrc.ToPointer();
+                            uint* tPtr = (uint*)ipTmp.ToPointer();
+                            int* prevPtr = (int*)ipPrev.ToPointer();
+                            int* nextPtr = (int*)ipNext.ToPointer();
+                            int* morphPtr = (int*)ipMorph.ToPointer();
+                            for (int i = start; i < end; i++)
+                            {
+                                int a = prevPtr[i];
+                                int b = nextPtr[i];
+                                int mx = ((a & 0xFFFF) * inv256 + (b & 0xFFFF) * t256) >> 8;
+                                int my = ((a >> 16) * inv256 + (b >> 16) * t256) >> 8;
+                                if (mx < 0) mx = 0; else if (mx > maxX) mx = maxX;
+                                if (my < 0) my = 0; else if (my > maxY) my = maxY;
+                                morphPtr[i] = (my << 16) | mx;
+                                tPtr[i] = sPtr[my * width + mx];
+                            }
+                        });
+                    }
+                    else
+                    {
+                        for (int i = 0; i < count; i++)
+                        {
+                            int a = pPrevXY[i];
+                            int b = pNextXY[i];
+                            int mx = ((a & 0xFFFF) * inv256 + (b & 0xFFFF) * t256) >> 8;
+                            int my = ((a >> 16) * inv256 + (b >> 16) * t256) >> 8;
+                            if (mx < 0) mx = 0; else if (mx > maxX) mx = maxX;
+                            if (my < 0) my = 0; else if (my > maxY) my = maxY;
+                            pMorphXY[i] = (my << 16) | mx;
+                            pTmp[i] = pSrc[my * width + mx];
+                        }
+                    }
+                }
+                else
+                {
+                    if (parallel)
+                    {
+                        IntPtr ipSrc = (IntPtr)pSrc;
+                        IntPtr ipTmp = (IntPtr)pTmp;
+                        IntPtr ipLut = (IntPtr)pLut;
+                        const int strips = 8;
+                        Parallel.For(0, strips, delegate(int strip)
+                        {
+                            int start = (int)(((long)strip * count) / strips);
+                            int end = (int)(((long)(strip + 1) * count) / strips);
+                            uint* sPtr = (uint*)ipSrc.ToPointer();
+                            uint* tPtr = (uint*)ipTmp.ToPointer();
+                            int* lPtr = (int*)ipLut.ToPointer();
+                            for (int i = start; i < end; i++)
+                                tPtr[i] = sPtr[lPtr[i]];
+                        });
+                    }
+                    else
+                    {
+                        for (int i = 0; i < count; i++)
+                            pTmp[i] = pSrc[pLut[i]];
+                    }
                 }
 
+                // Clear top & bottom border rows
                 int lastRow = (height - 1) * width;
                 for (int x = 0; x < width; x++)
                 {
@@ -907,44 +1149,66 @@ namespace AlchemyWallpaper.Core.Alchemy
                     pDst[lastRow + x] = 0xFF000000u;
                 }
 
-                for (int y = 1; y < height - 1; y++)
+                // Pass 2: Parallel 5-tap SWAR blur (3*m + c) >> 2 + silky 252/256 tail decay
+                if (parallel)
                 {
-                    int row = y * width;
-                    pDst[row] = 0xFF000000u;
-                    pDst[row + width - 1] = 0xFF000000u;
-
-                    uint* rCur = pTmp + row;
-                    uint* rUp = rCur - width;
-                    uint* rDn = rCur + width;
-                    uint* rOut = pDst + row;
-
-                    for (int x = 1; x < width - 1; x++)
+                    IntPtr ipTmp = (IntPtr)pTmp;
+                    IntPtr ipDst = (IntPtr)pDst;
+                    int innerRows = height - 2;
+                    const int strips = 8;
+                    Parallel.For(0, strips, delegate(int strip)
                     {
-                        uint u = rUp[x];
-                        uint d = rDn[x];
-                        uint l = rCur[x - 1];
-                        uint r = rCur[x + 1];
-                        uint c = rCur[x];
+                        int yStart = 1 + (strip * innerRows) / strips;
+                        int yEnd = 1 + ((strip + 1) * innerRows) / strips;
+                        BlurRows((uint*)ipTmp.ToPointer(), (uint*)ipDst.ToPointer(), width, yStart, yEnd, settleDarkFloor);
+                    });
+                }
+                else
+                {
+                    BlurRows(pTmp, pDst, width, 1, height - 1, settleDarkFloor);
+                }
+            }
+        }
 
-                        uint mRB = (((u & 0x00FF00FFu) + (d & 0x00FF00FFu) + (l & 0x00FF00FFu) + (r & 0x00FF00FFu)) >> 2) & 0x00FF00FFu;
-                        uint mG = (((u & 0x0000FF00u) + (d & 0x0000FF00u) + (l & 0x0000FF00u) + (r & 0x0000FF00u)) >> 2) & 0x0000FF00u;
+        private static unsafe void BlurRows(uint* pTmp, uint* pDst, int width, int yStart, int yEnd, bool settleDarkFloor)
+        {
+            for (int y = yStart; y < yEnd; y++)
+            {
+                int row = y * width;
+                pDst[row] = 0xFF000000u;
+                pDst[row + width - 1] = 0xFF000000u;
 
-                        uint outRB = ((mRB * 3u + (c & 0x00FF00FFu)) >> 2) & 0x00FF00FFu;
-                        uint outG = ((mG * 3u + (c & 0x0000FF00u)) >> 2) & 0x0000FF00u;
+                uint* rCur = pTmp + row;
+                uint* rUp = rCur - width;
+                uint* rDn = rCur + width;
+                uint* rOut = pDst + row;
 
-                        uint cr = (((outRB >> 16) & 0xFFu) * 252u) >> 8;
-                        uint cg = (((outG >> 8) & 0xFFu) * 252u) >> 8;
-                        uint cb = ((outRB & 0xFFu) * 252u) >> 8;
+                for (int x = 1; x < width - 1; x++)
+                {
+                    uint u = rUp[x];
+                    uint d = rDn[x];
+                    uint l = rCur[x - 1];
+                    uint r = rCur[x + 1];
+                    uint c = rCur[x];
 
-                        if (settleDarkFloor)
-                        {
-                            if (cr > 0u && cr < 6u) cr--;
-                            if (cg > 0u && cg < 6u) cg--;
-                            if (cb > 0u && cb < 6u) cb--;
-                        }
+                    uint mRB = (((u & 0x00FF00FFu) + (d & 0x00FF00FFu) + (l & 0x00FF00FFu) + (r & 0x00FF00FFu)) >> 2) & 0x00FF00FFu;
+                    uint mG = (((u & 0x0000FF00u) + (d & 0x0000FF00u) + (l & 0x0000FF00u) + (r & 0x0000FF00u)) >> 2) & 0x0000FF00u;
 
-                        rOut[x] = 0xFF000000u | (cr << 16) | (cg << 8) | cb;
+                    uint outRB = ((mRB * 3u + (c & 0x00FF00FFu)) >> 2) & 0x00FF00FFu;
+                    uint outG = ((mG * 3u + (c & 0x0000FF00u)) >> 2) & 0x0000FF00u;
+
+                    uint cr = (((outRB >> 16) & 0xFFu) * 252u) >> 8;
+                    uint cg = (((outG >> 8) & 0xFFu) * 252u) >> 8;
+                    uint cb = ((outRB & 0xFFu) * 252u) >> 8;
+
+                    if (settleDarkFloor)
+                    {
+                        if (cr > 0u && cr < 6u) cr--;
+                        if (cg > 0u && cg < 6u) cg--;
+                        if (cb > 0u && cb < 6u) cb--;
                     }
+
+                    rOut[x] = 0xFF000000u | (cr << 16) | (cg << 8) | cb;
                 }
             }
         }

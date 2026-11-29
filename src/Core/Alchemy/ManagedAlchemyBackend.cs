@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Diagnostics;
+using System.Threading.Tasks;
 
 namespace AlchemyWallpaper.Core.Alchemy
 {
@@ -505,7 +506,10 @@ namespace AlchemyWallpaper.Core.Alchemy
                     nextKp = WarpKernelParams.CreateRandom(_rng, alt, true);
                 }
             }
-            _kernel.SetKernel(_width, _height, nextKp, true);
+            if (_deterministicStepMode)
+                _kernel.SetKernel(_width, _height, nextKp, true);
+            else
+                _kernel.BeginSetKernelAsync(_width, _height, nextKp);
             _shiftTicksLeft = (_style == AlchemyStyle.DeepTrance ? 220 : 180) + _rng.Next(240);
 
             _slot2Idx = PickWeightedEffect(_rng, _slot2Idx, _style);
@@ -534,7 +538,7 @@ namespace AlchemyWallpaper.Core.Alchemy
         private void UpdateDynamicDisplayName()
         {
             string e1 = _slot2Effects[_slot2Idx].DisplayName;
-            string kName = _kernel.CurrentParams.DisplayName;
+            string kName = _kernel.PendingOrCurrentDisplayName;
             if (_slot6Active)
             {
                 string e2 = _slot6Effects[_slot6Idx].DisplayName;
@@ -817,7 +821,10 @@ namespace AlchemyWallpaper.Core.Alchemy
             if (_shiftTicksLeft <= 0)
             {
                 WarpKernelParams nextKp = WarpKernelParams.CreateRandomForStyle(_rng, _style);
-                _kernel.SetKernel(_width, _height, nextKp, true);
+                if (_deterministicStepMode)
+                    _kernel.SetKernel(_width, _height, nextKp, true);
+                else
+                    _kernel.BeginSetKernelAsync(_width, _height, nextKp);
                 _shiftTicksLeft = (_style == AlchemyStyle.DeepTrance ? 180 : 140) + _rng.Next(280);
                 nameDirty = true;
             }
@@ -867,6 +874,7 @@ namespace AlchemyWallpaper.Core.Alchemy
             int count = w * h;
             float zoom = _bassBounce.Zoom;
             bool useZoom = (zoom < 0.996f);
+            bool parallel = (count >= 500000);
 
             fixed (uint* pPrev = _prevSim)
             fixed (uint* pCurr = _currSim)
@@ -875,37 +883,72 @@ namespace AlchemyWallpaper.Core.Alchemy
 
                 if (!useZoom)
                 {
-                    if (frac256 >= 254)
+                    if (frac256 >= 254 || frac256 <= 2)
                     {
-                        ulong* src64 = (ulong*)pCurr;
-                        ulong* dst64 = (ulong*)pOut;
+                        uint* pSrc = frac256 >= 254 ? pCurr : pPrev;
                         int pairs = count >> 1;
-                        for (int i = 0; i < pairs; i++)
-                            dst64[i] = src64[i];
+                        if (parallel)
+                        {
+                            IntPtr ipSrc = (IntPtr)pSrc;
+                            IntPtr ipOut = bgraPtr;
+                            const int strips = 8;
+                            Parallel.For(0, strips, delegate(int strip)
+                            {
+                                int pStart = (int)(((long)strip * pairs) / strips);
+                                int pEnd = (int)(((long)(strip + 1) * pairs) / strips);
+                                ulong* s64 = (ulong*)ipSrc.ToPointer();
+                                ulong* d64 = (ulong*)ipOut.ToPointer();
+                                for (int i = pStart; i < pEnd; i++)
+                                    d64[i] = s64[i];
+                            });
+                        }
+                        else
+                        {
+                            ulong* src64 = (ulong*)pSrc;
+                            ulong* dst64 = (ulong*)pOut;
+                            for (int i = 0; i < pairs; i++)
+                                dst64[i] = src64[i];
+                        }
                         if ((count & 1) != 0)
-                            pOut[count - 1] = pCurr[count - 1];
-                    }
-                    else if (frac256 <= 2)
-                    {
-                        ulong* src64 = (ulong*)pPrev;
-                        ulong* dst64 = (ulong*)pOut;
-                        int pairs = count >> 1;
-                        for (int i = 0; i < pairs; i++)
-                            dst64[i] = src64[i];
-                        if ((count & 1) != 0)
-                            pOut[count - 1] = pPrev[count - 1];
+                            pOut[count - 1] = pSrc[count - 1];
                     }
                     else
                     {
                         uint t = (uint)frac256;
                         uint inv = 256u - t;
-                        for (int i = 0; i < count; i++)
+                        if (parallel)
                         {
-                            uint a = pPrev[i];
-                            uint b = pCurr[i];
-                            uint rb = (((a & 0x00FF00FFu) * inv + (b & 0x00FF00FFu) * t) >> 8) & 0x00FF00FFu;
-                            uint g = (((a & 0x0000FF00u) * inv + (b & 0x0000FF00u) * t) >> 8) & 0x0000FF00u;
-                            pOut[i] = 0xFF000000u | rb | g;
+                            IntPtr ipPrev = (IntPtr)pPrev;
+                            IntPtr ipCurr = (IntPtr)pCurr;
+                            IntPtr ipOut = bgraPtr;
+                            const int strips = 8;
+                            Parallel.For(0, strips, delegate(int strip)
+                            {
+                                int start = (int)(((long)strip * count) / strips);
+                                int end = (int)(((long)(strip + 1) * count) / strips);
+                                uint* aPtr = (uint*)ipPrev.ToPointer();
+                                uint* bPtr = (uint*)ipCurr.ToPointer();
+                                uint* oPtr = (uint*)ipOut.ToPointer();
+                                for (int i = start; i < end; i++)
+                                {
+                                    uint a = aPtr[i];
+                                    uint b = bPtr[i];
+                                    uint rb = (((a & 0x00FF00FFu) * inv + (b & 0x00FF00FFu) * t) >> 8) & 0x00FF00FFu;
+                                    uint g = (((a & 0x0000FF00u) * inv + (b & 0x0000FF00u) * t) >> 8) & 0x0000FF00u;
+                                    oPtr[i] = 0xFF000000u | rb | g;
+                                }
+                            });
+                        }
+                        else
+                        {
+                            for (int i = 0; i < count; i++)
+                            {
+                                uint a = pPrev[i];
+                                uint b = pCurr[i];
+                                uint rb = (((a & 0x00FF00FFu) * inv + (b & 0x00FF00FFu) * t) >> 8) & 0x00FF00FFu;
+                                uint g = (((a & 0x0000FF00u) * inv + (b & 0x0000FF00u) * t) >> 8) & 0x0000FF00u;
+                                pOut[i] = 0xFF000000u | rb | g;
+                            }
                         }
                     }
                 }
@@ -918,49 +961,75 @@ namespace AlchemyWallpaper.Core.Alchemy
                     int stepX16 = (int)((srcW / w) * 65536f);
                     int stepY16 = (int)((srcH / h) * 65536f);
                     int startX16 = (int)(left * 65536f);
-                    int curY16 = (int)(top * 65536f);
+                    int startY16 = (int)(top * 65536f);
                     int maxX = w - 1;
                     int maxY = h - 1;
-
                     uint t = (uint)frac256;
                     uint inv = 256u - t;
 
-                    for (int y = 0; y < h; y++)
+                    if (parallel)
                     {
-                        int sy = curY16 >> 16;
-                        if (sy < 0) sy = 0; else if (sy > maxY) sy = maxY;
-                        int srcRow = sy * w;
-                        int dstRow = y * w;
-                        int curX16 = startX16;
-
-                        if (frac256 >= 254)
+                        IntPtr ipPrev = (IntPtr)pPrev;
+                        IntPtr ipCurr = (IntPtr)pCurr;
+                        IntPtr ipOut = bgraPtr;
+                        const int strips = 8;
+                        Parallel.For(0, strips, delegate(int strip)
                         {
-                            for (int x = 0; x < w; x++)
-                            {
-                                int sx = curX16 >> 16;
-                                if (sx < 0) sx = 0; else if (sx > maxX) sx = maxX;
-                                pOut[dstRow + x] = pCurr[srcRow + sx];
-                                curX16 += stepX16;
-                            }
-                        }
-                        else
-                        {
-                            for (int x = 0; x < w; x++)
-                            {
-                                int sx = curX16 >> 16;
-                                if (sx < 0) sx = 0; else if (sx > maxX) sx = maxX;
-                                int sIdx = srcRow + sx;
-                                uint a = pPrev[sIdx];
-                                uint b = pCurr[sIdx];
-                                uint rb = (((a & 0x00FF00FFu) * inv + (b & 0x00FF00FFu) * t) >> 8) & 0x00FF00FFu;
-                                uint g = (((a & 0x0000FF00u) * inv + (b & 0x0000FF00u) * t) >> 8) & 0x0000FF00u;
-                                pOut[dstRow + x] = 0xFF000000u | rb | g;
-                                curX16 += stepX16;
-                            }
-                        }
-                        curY16 += stepY16;
+                            int yStart = (strip * h) / strips;
+                            int yEnd = ((strip + 1) * h) / strips;
+                            WriteZoomRows((uint*)ipPrev.ToPointer(), (uint*)ipCurr.ToPointer(), (uint*)ipOut.ToPointer(),
+                                w, yStart, yEnd, startX16, startY16, stepX16, stepY16, maxX, maxY, frac256, t, inv);
+                        });
+                    }
+                    else
+                    {
+                        WriteZoomRows(pPrev, pCurr, pOut, w, 0, h, startX16, startY16, stepX16, stepY16, maxX, maxY, frac256, t, inv);
                     }
                 }
+            }
+        }
+
+        private static unsafe void WriteZoomRows(
+            uint* pPrev, uint* pCurr, uint* pOut,
+            int w, int yStart, int yEnd,
+            int startX16, int startY16, int stepX16, int stepY16,
+            int maxX, int maxY, int frac256, uint t, uint inv)
+        {
+            int curY16 = startY16 + yStart * stepY16;
+            for (int y = yStart; y < yEnd; y++)
+            {
+                int sy = curY16 >> 16;
+                if (sy < 0) sy = 0; else if (sy > maxY) sy = maxY;
+                int srcRow = sy * w;
+                int dstRow = y * w;
+                int curX16 = startX16;
+
+                if (frac256 >= 254)
+                {
+                    for (int x = 0; x < w; x++)
+                    {
+                        int sx = curX16 >> 16;
+                        if (sx < 0) sx = 0; else if (sx > maxX) sx = maxX;
+                        pOut[dstRow + x] = pCurr[srcRow + sx];
+                        curX16 += stepX16;
+                    }
+                }
+                else
+                {
+                    for (int x = 0; x < w; x++)
+                    {
+                        int sx = curX16 >> 16;
+                        if (sx < 0) sx = 0; else if (sx > maxX) sx = maxX;
+                        int sIdx = srcRow + sx;
+                        uint a = pPrev[sIdx];
+                        uint b = pCurr[sIdx];
+                        uint rb = (((a & 0x00FF00FFu) * inv + (b & 0x00FF00FFu) * t) >> 8) & 0x00FF00FFu;
+                        uint g = (((a & 0x0000FF00u) * inv + (b & 0x0000FF00u) * t) >> 8) & 0x0000FF00u;
+                        pOut[dstRow + x] = 0xFF000000u | rb | g;
+                        curX16 += stepX16;
+                    }
+                }
+                curY16 += stepY16;
             }
         }
 
