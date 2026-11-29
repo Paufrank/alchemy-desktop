@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using AlchemyWallpaper.Core;
 using AlchemyWallpaper.Core.Alchemy;
 
@@ -17,10 +20,12 @@ namespace AlchemyCore.SmokeTest
 
             try
             {
+                // 1. All 5 showcase presets in DeterministicStepMode + deterministic audio step
                 using (ManagedAlchemyBackend backend = new ManagedAlchemyBackend(width, height))
                 using (AudioEngine audio = new AudioEngine(false))
                 {
                     backend.AutoCycleEnabled = false;
+                    backend.DeterministicStepMode = true;
                     AppSettings settings = new AppSettings();
                     settings.OscillationMode = OscillationMode.SynthPulse;
                     AimpVisualData vd = AimpVisualData.Create();
@@ -33,7 +38,7 @@ namespace AlchemyCore.SmokeTest
                         const int frames = 40;
                         for (int f = 0; f < frames; f++)
                         {
-                            audio.FillVisualData(ref vd, settings);
+                            audio.StepDeterministic(ref vd, settings, 1.0 / 32.0);
                             backend.DrawToBgra(bgraPtr, width, height, ref vd);
                         }
                         sw.Stop();
@@ -66,7 +71,87 @@ namespace AlchemyCore.SmokeTest
                         }
                     }
 
-                    // Dynamic resize stress test (bounds safety across resolutions)
+                    // 2. AutoCycleEnabled + NextPreset() + 20-tick zero-IDIV LUT morph + 2-kernel chaining
+                    backend.AutoCycleEnabled = true;
+                    backend.NextPreset();
+                    for (int f = 0; f < 45; f++)
+                    {
+                        if (f == 12) backend.NextPreset(); // Trigger mid-morph transition too
+                        audio.StepDeterministic(ref vd, settings, 1.0 / 32.0);
+                        backend.DrawToBgra(bgraPtr, width, height, ref vd);
+                    }
+                    // Explicitly exercise chained 2-kernel warp + morph
+                    AlchemyWarpKernel chainTest = new AlchemyWarpKernel();
+                    WarpKernelParams kp1 = WarpKernelParams.CreateRandom(new Random(42), AlchemyKernelKind.CombShear, true);
+                    kp1.ChainEnabled = true;
+                    kp1.ChainKind = AlchemyKernelKind.StretchShift;
+                    chainTest.SetKernel(320, 180, kp1, false);
+                    WarpKernelParams kp2 = WarpKernelParams.CreateRandom(new Random(99), AlchemyKernelKind.LinearShift, true);
+                    kp2.ChainEnabled = true;
+                    kp2.ChainKind = AlchemyKernelKind.CombShear;
+                    chainTest.SetKernel(320, 180, kp2, true);
+                    uint[] tmpA = new uint[320 * 180];
+                    uint[] tmpB = new uint[320 * 180];
+                    for (int i = 0; i < tmpA.Length; i++) tmpA[i] = 0xFF88A0C0u;
+                    for (int m = 0; m < 22; m++)
+                    {
+                        chainTest.ApplyFeedback(tmpA, tmpB, 320, 180);
+                        uint[] swp = tmpA; tmpA = tmpB; tmpB = swp;
+                    }
+                    Console.WriteLine("AutoCycle + 20-tick zero-IDIV morph + 2-kernel chain: OK");
+
+                    // 3. Temporal SWAR Lerp256 interpolation (frac256 in [3..253]) + BassBounce zoom crop
+                    backend.AutoCycleEnabled = false;
+                    backend.DeterministicStepMode = false;
+                    backend.SelectPreset(3, true); // Preset 3 enables BassBounce
+                    for (int f = 0; f < 30; f++)
+                    {
+                        // Drive bigBeat spikes so BassBounce zoom < 0.996 triggers
+                        audio.StepDeterministic(ref vd, settings, 1.0 / 32.0);
+                        if (f >= 20)
+                        {
+                            for (int b = 1; b <= 10; b++) vd.Spectrum[512 + b] = 0.98f;
+                        }
+                        // Half-step 15.6ms -> alternates sub-frame SWAR interpolation (frac256 ~ 128) & sim ticks!
+                        backend.DrawToBgraDeterministic(bgraPtr, width, height, ref vd, 0.0156f);
+                    }
+                    // Verify output pointer has opaque alpha
+                    byte[] sampleBytes = new byte[64];
+                    Marshal.Copy(bgraPtr, sampleBytes, 0, sampleBytes.Length);
+                    for (int i = 3; i < sampleBytes.Length; i += 4)
+                    {
+                        if (sampleBytes[i] != 255)
+                        {
+                            Console.Error.WriteLine("FAIL: Temporal/BassBounce output had non-opaque alpha");
+                            return 4;
+                        }
+                    }
+                    Console.WriteLine("Temporal SWAR Lerp256 + BassBounce zoom crop: OK");
+
+                    // 4. DrawToBgra bounds guards (IntPtr.Zero, width < 64, height < 64, width > 3840)
+                    IntPtr sentinel = Marshal.AllocHGlobal(16);
+                    try
+                    {
+                        Marshal.WriteInt32(sentinel, 0, 0x11223344);
+                        backend.DrawToBgra(IntPtr.Zero, width, height, ref vd);
+                        backend.DrawToBgra(sentinel, 32, 32, ref vd);
+                        backend.DrawToBgra(sentinel, 64, 32, ref vd);
+                        backend.DrawToBgra(sentinel, 4096, 1080, ref vd);
+                        if (Marshal.ReadInt32(sentinel, 0) != 0x11223344)
+                        {
+                            Console.Error.WriteLine("FAIL: DrawToBgra wrote past bounds guard!");
+                            return 5;
+                        }
+                    }
+                    finally
+                    {
+                        Marshal.FreeHGlobal(sentinel);
+                    }
+                    Console.WriteLine("DrawToBgra bounds guards: OK");
+
+                    // 5. Resize preserves active preset name & non-black canvas across resolutions
+                    backend.DeterministicStepMode = true;
+                    string presetBeforeResize = backend.CurrentPresetName;
                     int[] sizes = new int[] { 160, 120, 640, 360, 1280, 720 };
                     for (int s = 0; s < sizes.Length; s += 2)
                     {
@@ -76,9 +161,14 @@ namespace AlchemyCore.SmokeTest
                         try
                         {
                             backend.Resize(rw, rh);
-                            for (int f = 0; f < 5; f++)
+                            if (backend.CurrentPresetName != presetBeforeResize)
                             {
-                                audio.FillVisualData(ref vd, settings);
+                                Console.Error.WriteLine("FAIL: Resize changed active preset name!");
+                                return 6;
+                            }
+                            for (int f = 0; f < 4; f++)
+                            {
+                                audio.StepDeterministic(ref vd, settings, 1.0 / 32.0);
                                 backend.DrawToBgra(rPtr, rw, rh, ref vd);
                             }
                         }
@@ -87,10 +177,110 @@ namespace AlchemyCore.SmokeTest
                             Marshal.FreeHGlobal(rPtr);
                         }
                     }
+                    Console.WriteLine("Resize preservation (160x120 / 640x360 / 1280x720): OK");
 
-                    Console.WriteLine("ALCHEMY_CORE_SMOKE_TEST_OK");
-                    return 0;
+                    // 6. AudioEngine PushStereoSamples + live 512-pt Hann FFT + silence timeout transition
+                    float[] sinL = new float[512];
+                    float[] sinR = new float[512];
+                    for (int i = 0; i < 512; i++)
+                    {
+                        sinL[i] = (float)Math.Sin(2.0 * Math.PI * 12.0 * i / 512.0) * 0.8f;
+                        sinR[i] = (float)Math.Cos(2.0 * Math.PI * 24.0 * i / 512.0) * 0.7f;
+                    }
+                    AppSettings liveCfg = new AppSettings();
+                    liveCfg.OscillationMode = OscillationMode.Auto;
+                    liveCfg.SilenceTimeoutSec = 1.5f;
+                    audio.PushStereoSamples(sinL, sinR, 512);
+                    audio.StepDeterministic(ref vd, liveCfg, 1.0 / 30.0, 0.1);
+                    if (!audio.IsLiveAudioActive)
+                    {
+                        Console.Error.WriteLine("FAIL: Expected IsLiveAudioActive == true after PushStereoSamples");
+                        return 7;
+                    }
+                    float maxSpec = 0f;
+                    for (int i = 0; i < 256; i++)
+                    {
+                        if (vd.Spectrum[512 + i] > maxSpec) maxSpec = vd.Spectrum[512 + i];
+                    }
+                    if (maxSpec < 0.1f || audio.PeakL < 0.2f)
+                    {
+                        Console.Error.WriteLine("FAIL: Live FFT/peaks too low: spec=" + maxSpec + " peakL=" + audio.PeakL);
+                        return 8;
+                    }
+                    audio.StepDeterministic(ref vd, liveCfg, 1.0 / 30.0, 5.0);
+                    if (audio.IsLiveAudioActive)
+                    {
+                        Console.Error.WriteLine("FAIL: Expected IsLiveAudioActive == false after silence timeout");
+                        return 9;
+                    }
+                    Console.WriteLine("AudioEngine PushStereoSamples + FFT + silence timeout: OK");
                 }
+
+                // 7. AppSettings atomic SaveTo/LoadFrom round-trip + comma-decimal + NaN/Inf + v1 migration
+                string tmpIni = Path.Combine(Path.GetTempPath(), "alchemy_test_" + Guid.NewGuid().ToString("N") + ".ini");
+                try
+                {
+                    AppSettings orig = new AppSettings();
+                    orig.Language = "en";
+                    orig.Brightness = float.NaN; // Should clamp safely
+                    orig.Contrast = float.PositiveInfinity;
+                    orig.Saturation = 1.45f;
+                    orig.OscSpeed = 2.15f;
+                    orig.RenderScalePercent = 85;
+                    orig.SaveTo(tmpIni);
+
+                    AppSettings loaded = AppSettings.LoadFrom(tmpIni);
+                    if (loaded.Language != "en" || loaded.RenderScalePercent != 85 ||
+                        Math.Abs(loaded.Saturation - 1.45f) > 0.01f ||
+                        loaded.Brightness < 0.5f || loaded.Contrast < 0.5f)
+                    {
+                        Console.Error.WriteLine("FAIL: AppSettings SaveTo/LoadFrom round-trip mismatch");
+                        return 10;
+                    }
+
+                    // Comma-decimal + v1 AudioMode/TargetFps legacy migration
+                    File.WriteAllText(tmpIni,
+                        "AudioMode=2\nTargetFps=60\nBrightness=1,35\nOscEnergy=1,25\nAutoPauseFullscreen=0\n",
+                        Encoding.UTF8);
+                    AppSettings migrated = AppSettings.LoadFrom(tmpIni);
+                    if (migrated.OscillationMode != OscillationMode.AmbientChill ||
+                        migrated.FramePacing != FramePacingMode.Fixed60 ||
+                        Math.Abs(migrated.Brightness - 1.35f) > 0.01f ||
+                        Math.Abs(migrated.OscEnergy - 1.25f) > 0.01f ||
+                        migrated.AutoPauseFullscreen)
+                    {
+                        Console.Error.WriteLine("FAIL: AppSettings v1 migration / comma-decimal parse failed");
+                        return 11;
+                    }
+                    Console.WriteLine("AppSettings atomic SaveTo/LoadFrom + v1 migration + comma-decimal: OK");
+                }
+                finally
+                {
+                    try { if (File.Exists(tmpIni)) File.Delete(tmpIni); } catch { }
+                    try { if (File.Exists(tmpIni + ".tmp")) File.Delete(tmpIni + ".tmp"); } catch { }
+                }
+
+                // 8. L10n RU & EN key-set parity assertion
+                ICollection<string> allKeys = L10n.AllKeys;
+                if (allKeys.Count < 50)
+                {
+                    Console.Error.WriteLine("FAIL: Unexpected L10n key count: " + allKeys.Count);
+                    return 12;
+                }
+                foreach (string k in allKeys)
+                {
+                    string ru = L10n.Get("ru", k);
+                    string en = L10n.Get("en", k);
+                    if (string.IsNullOrEmpty(ru) || string.IsNullOrEmpty(en) || ru == k || en == k)
+                    {
+                        Console.Error.WriteLine("FAIL: L10n missing/fallback value for key: " + k);
+                        return 13;
+                    }
+                }
+                Console.WriteLine("L10n RU/EN parity (" + allKeys.Count + " keys): OK");
+
+                Console.WriteLine("ALCHEMY_CORE_SMOKE_TEST_OK");
+                return 0;
             }
             finally
             {

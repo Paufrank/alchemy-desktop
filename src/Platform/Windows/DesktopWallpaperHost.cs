@@ -15,11 +15,17 @@ namespace AlchemyWallpaper.Platform.Windows
     // on a dedicated VSync render thread.
     internal sealed class DesktopWallpaperHost : Form, IDesktopSurfaceHost
     {
+        private const int DXGI_ERROR_DEVICE_REMOVED = unchecked((int)0x887A0005);
+        private const int DXGI_ERROR_DEVICE_RESET = unchecked((int)0x887A0007);
+        private const int MaxDeviceLostRetries = 5;
+
         private readonly bool _windowedPreview;
         private readonly string _legacyDllPath;
         private readonly IAudioSignalSource _audio;
+        private readonly Icon _sharedIcon;
         private readonly uint _wmTaskbarCreated;
         private readonly object _renderLock = new object();
+        private readonly StringBuilder _fgClassBuf = new StringBuilder(64);
 
         private AppSettings _settings;
         private ManagedAlchemyBackend _managedBackend;
@@ -28,6 +34,7 @@ namespace AlchemyWallpaper.Platform.Windows
         private string _dcompInitInfo;
         private AimpVisualData _visualData = AimpVisualData.Create();
 
+        private IntPtr _hostHandle;
         private IntPtr _memDc;
         private IntPtr _dibBmp;
         private IntPtr _oldBmp;
@@ -52,11 +59,12 @@ namespace AlchemyWallpaper.Platform.Windows
         private Thread _renderThread;
         private bool _firstPresentLogged;
         private int _lastPresentErrHr;
+        private int _deviceLostRetries;
 
         // Optional mirror preview window when running in desktop wallpaper mode
         private PreviewMirrorForm _mirrorPreview;
 
-        public IntPtr SurfaceHandle { get { return IsHandleCreated ? Handle : IntPtr.Zero; } }
+        public IntPtr SurfaceHandle { get { return _hostHandle; } }
         public int MonitorRefreshHz { get { return _monitorHz; } }
         public bool IsAttached { get { return !_windowedPreview && _attachedParent != IntPtr.Zero; } }
 
@@ -85,20 +93,22 @@ namespace AlchemyWallpaper.Platform.Windows
             {
                 if (_windowedPreview)
                     return "Предпросмотр (GDI)";
-                if (_dcomp != null)
+                DCompPresenter dc = _dcomp;
+                if (dc != null)
                 {
-                    if (_dcomp.ShaderActive)
-                        return "DirectComposition + HLSL (" + _dcomp.DriverName + ")";
-                    return "DirectComposition (" + _dcomp.DriverName + ")";
+                    if (dc.ShaderActive)
+                        return "DirectComposition + HLSL (" + dc.DriverName + ")";
+                    return "DirectComposition (" + dc.DriverName + ")";
                 }
                 return "GDI Fallback";
             }
         }
 
-        public DesktopWallpaperHost(string legacyDllPath, IAudioSignalSource audio, AppSettings settings, bool windowedPreview)
+        public DesktopWallpaperHost(string legacyDllPath, IAudioSignalSource audio, AppSettings settings, bool windowedPreview, Icon sharedIcon)
         {
             _legacyDllPath = legacyDllPath;
             _audio = audio;
+            _sharedIcon = sharedIcon;
             _settings = settings != null ? settings.Clone() : new AppSettings();
             _windowedPreview = windowedPreview;
             _wmTaskbarCreated = Native.RegisterWindowMessage("TaskbarCreated");
@@ -115,8 +125,7 @@ namespace AlchemyWallpaper.Platform.Windows
             if (windowedPreview)
             {
                 Text = "Alchemy Desktop — Предпросмотр";
-                Icon exeIcon = TryExtractExeIcon();
-                if (exeIcon != null) Icon = exeIcon;
+                if (_sharedIcon != null) Icon = _sharedIcon;
                 FormBorderStyle = FormBorderStyle.Sizable;
                 ClientSize = new Size(960, 540);
                 StartPosition = FormStartPosition.CenterScreen;
@@ -156,9 +165,10 @@ namespace AlchemyWallpaper.Platform.Windows
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            _hostHandle = Handle;
             if (_windowedPreview)
             {
-                ApplyDarkTitleBar(Handle);
+                ApplyDarkTitleBar(_hostHandle);
                 _winW = Math.Max(64, ClientSize.Width);
                 _winH = Math.Max(64, ClientSize.Height);
                 InitBackbufferAndAlchemy();
@@ -166,8 +176,14 @@ namespace AlchemyWallpaper.Platform.Windows
             }
             else if (_dcomp == null)
             {
-                Native.SetLayeredWindowAttributes(Handle, 0, 255, Native.LWA_ALPHA);
+                Native.SetLayeredWindowAttributes(_hostHandle, 0, 255, Native.LWA_ALPHA);
             }
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            _hostHandle = IntPtr.Zero;
+            base.OnHandleDestroyed(e);
         }
 
         protected override void OnShown(EventArgs e)
@@ -262,22 +278,10 @@ namespace AlchemyWallpaper.Platform.Windows
                 return;
             }
 
-            PreviewMirrorForm preview = new PreviewMirrorForm(this, appIcon);
+            PreviewMirrorForm preview = new PreviewMirrorForm(this, appIcon != null ? appIcon : _sharedIcon);
             preview.FormClosed += delegate { _mirrorPreview = null; };
             _mirrorPreview = preview;
             preview.Show();
-        }
-
-        private static Icon TryExtractExeIcon()
-        {
-            try
-            {
-                return Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-            }
-            catch
-            {
-                return null;
-            }
         }
 
         private static void ApplyDarkTitleBar(IntPtr hwnd)
@@ -304,14 +308,14 @@ namespace AlchemyWallpaper.Platform.Windows
 
         private void EnsureRaisedDesktopZOrder()
         {
-            if (!_isRaisedDesktop || _progman == IntPtr.Zero || _disposing || !IsHandleCreated) return;
+            if (!_isRaisedDesktop || _progman == IntPtr.Zero || _disposing || _hostHandle == IntPtr.Zero) return;
 
             IntPtr workerW = Native.FindWindowEx(_progman, IntPtr.Zero, "WorkerW", null);
             if (workerW != IntPtr.Zero) _childWorkerW = workerW;
 
             if (_shellDefView != IntPtr.Zero)
             {
-                Native.SetWindowPos(Handle, _shellDefView, 0, 0, 0, 0,
+                Native.SetWindowPos(_hostHandle, _shellDefView, 0, 0, 0, 0,
                     Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
             }
             if (_childWorkerW != IntPtr.Zero && GetLastChildWindow(_progman) != _childWorkerW)
@@ -323,12 +327,13 @@ namespace AlchemyWallpaper.Platform.Windows
 
         public bool AttachToDesktop()
         {
-            if (_windowedPreview || !IsHandleCreated) return false;
+            if (_windowedPreview || _hostHandle == IntPtr.Zero) return false;
 
             IntPtr progman = Native.FindWindow("Progman", null);
             _progman = progman;
             if (progman == IntPtr.Zero)
             {
+                _attachedParent = IntPtr.Zero;
                 Native.LogDebug("AttachToDesktop: Progman not found!");
                 return false;
             }
@@ -393,24 +398,24 @@ namespace AlchemyWallpaper.Platform.Windows
 
                 if (isRaised)
                 {
-                    long curStyle = Native.GetWindowLongPtr(Handle, Native.GWL_STYLE).ToInt64();
+                    long curStyle = Native.GetWindowLongPtr(_hostHandle, Native.GWL_STYLE).ToInt64();
                     long newStyle = (curStyle & ~(long)Native.WS_POPUP) | Native.WS_CHILD | Native.WS_VISIBLE | Native.WS_CLIPSIBLINGS;
-                    Native.SetWindowLongPtr(Handle, Native.GWL_STYLE, new IntPtr(newStyle));
+                    Native.SetWindowLongPtr(_hostHandle, Native.GWL_STYLE, new IntPtr(newStyle));
 
-                    long curEx = Native.GetWindowLongPtr(Handle, Native.GWL_EXSTYLE).ToInt64();
+                    long curEx = Native.GetWindowLongPtr(_hostHandle, Native.GWL_EXSTYLE).ToInt64();
                     if (_dcomp != null)
                     {
                         long newEx = (curEx & ~(long)Native.WS_EX_LAYERED) | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE;
-                        Native.SetWindowLongPtr(Handle, Native.GWL_EXSTYLE, new IntPtr(newEx));
+                        Native.SetWindowLongPtr(_hostHandle, Native.GWL_EXSTYLE, new IntPtr(newEx));
                     }
                     else
                     {
                         long newEx = curEx | Native.WS_EX_LAYERED | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE;
-                        Native.SetWindowLongPtr(Handle, Native.GWL_EXSTYLE, new IntPtr(newEx));
-                        Native.SetLayeredWindowAttributes(Handle, 0, 255, Native.LWA_ALPHA);
+                        Native.SetWindowLongPtr(_hostHandle, Native.GWL_EXSTYLE, new IntPtr(newEx));
+                        Native.SetLayeredWindowAttributes(_hostHandle, 0, 255, Native.LWA_ALPHA);
                     }
 
-                    IntPtr prevParent = Native.SetParent(Handle, progman);
+                    IntPtr prevParent = Native.SetParent(_hostHandle, progman);
                     _attachedParent = progman;
 
                     Native.RECT pr;
@@ -424,7 +429,7 @@ namespace AlchemyWallpaper.Platform.Windows
                     }
 
                     // Place strictly below SHELLDLL_DefView and push WorkerW to HWND_BOTTOM
-                    Native.SetWindowPos(Handle, shellDefView != IntPtr.Zero ? shellDefView : IntPtr.Zero,
+                    Native.SetWindowPos(_hostHandle, shellDefView != IntPtr.Zero ? shellDefView : IntPtr.Zero,
                         0, 0, _winW, _winH,
                         Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW | Native.SWP_FRAMECHANGED);
 
@@ -435,21 +440,21 @@ namespace AlchemyWallpaper.Platform.Windows
                     }
 
                     string targetStatus = "N/A";
-                    if (_dcomp != null) _dcomp.AttachTarget(Handle, out targetStatus);
+                    if (_dcomp != null) _dcomp.AttachTarget(_hostHandle, out targetStatus);
 
-                    long finalStyle = Native.GetWindowLongPtr(Handle, Native.GWL_STYLE).ToInt64();
-                    long finalEx = Native.GetWindowLongPtr(Handle, Native.GWL_EXSTYLE).ToInt64();
+                    long finalStyle = Native.GetWindowLongPtr(_hostHandle, Native.GWL_STYLE).ToInt64();
+                    long finalEx = Native.GetWindowLongPtr(_hostHandle, Native.GWL_EXSTYLE).ToInt64();
                     Native.LogDebug(string.Format("Raised attach: mode={0} hwnd=0x{1:X} style=0x{2:X} ex=0x{3:X} progman=0x{4:X} progEx=0x{5:X} defView=0x{6:X} workerW=0x{7:X} prevParent=0x{8:X} size={9}x{10} lastChild=0x{11:X} target={12}",
-                        _dcomp != null ? "DComp" : "GDI", Handle.ToInt64(), finalStyle, finalEx,
+                        _dcomp != null ? "DComp" : "GDI", _hostHandle.ToInt64(), finalStyle, finalEx,
                         progman.ToInt64(), progEx, shellDefView.ToInt64(), workerW.ToInt64(),
                         prevParent.ToInt64(), _winW, _winH, GetLastChildWindow(progman).ToInt64(), targetStatus));
                     return true;
                 }
 
                 IntPtr parent = workerW != IntPtr.Zero ? workerW : progman;
-                long st = Native.GetWindowLongPtr(Handle, Native.GWL_STYLE).ToInt64();
-                Native.SetWindowLongPtr(Handle, Native.GWL_STYLE, new IntPtr((st & ~(long)Native.WS_POPUP) | Native.WS_CHILD | Native.WS_VISIBLE | Native.WS_CLIPSIBLINGS));
-                IntPtr oldP = Native.SetParent(Handle, parent);
+                long st = Native.GetWindowLongPtr(_hostHandle, Native.GWL_STYLE).ToInt64();
+                Native.SetWindowLongPtr(_hostHandle, Native.GWL_STYLE, new IntPtr((st & ~(long)Native.WS_POPUP) | Native.WS_CHILD | Native.WS_VISIBLE | Native.WS_CLIPSIBLINGS));
+                IntPtr oldP = Native.SetParent(_hostHandle, parent);
                 _attachedParent = parent;
 
                 Native.RECT r;
@@ -461,16 +466,16 @@ namespace AlchemyWallpaper.Platform.Windows
                     _winW = SystemInformation.VirtualScreen.Width;
                     _winH = SystemInformation.VirtualScreen.Height;
                 }
-                Native.SetWindowPos(Handle, IntPtr.Zero, 0, 0, _winW, _winH,
+                Native.SetWindowPos(_hostHandle, IntPtr.Zero, 0, 0, _winW, _winH,
                     Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW | Native.SWP_FRAMECHANGED);
 
                 string classicTargetStatus = "N/A";
-                if (_dcomp != null) _dcomp.AttachTarget(Handle, out classicTargetStatus);
+                if (_dcomp != null) _dcomp.AttachTarget(_hostHandle, out classicTargetStatus);
 
-                long cStyle = Native.GetWindowLongPtr(Handle, Native.GWL_STYLE).ToInt64();
-                long cEx = Native.GetWindowLongPtr(Handle, Native.GWL_EXSTYLE).ToInt64();
+                long cStyle = Native.GetWindowLongPtr(_hostHandle, Native.GWL_STYLE).ToInt64();
+                long cEx = Native.GetWindowLongPtr(_hostHandle, Native.GWL_EXSTYLE).ToInt64();
                 Native.LogDebug(string.Format("Classic attach: mode={0} hwnd=0x{1:X} style=0x{2:X} ex=0x{3:X} progman=0x{4:X} parent=0x{5:X} prevParent=0x{6:X} size={7}x{8} target={9}",
-                    _dcomp != null ? "DComp" : "GDI", Handle.ToInt64(), cStyle, cEx,
+                    _dcomp != null ? "DComp" : "GDI", _hostHandle.ToInt64(), cStyle, cEx,
                     progman.ToInt64(), parent.ToInt64(), oldP.ToInt64(), _winW, _winH, classicTargetStatus));
                 return true;
             }
@@ -478,10 +483,10 @@ namespace AlchemyWallpaper.Platform.Windows
 
         public void DetachFromDesktop()
         {
-            if (_windowedPreview || !IsHandleCreated) return;
+            if (_windowedPreview || _hostHandle == IntPtr.Zero) return;
             IntPtr parent = _attachedParent;
             _attachedParent = IntPtr.Zero;
-            Native.SetParent(Handle, IntPtr.Zero);
+            Native.SetParent(_hostHandle, IntPtr.Zero);
             if (parent != IntPtr.Zero)
             {
                 Native.RedrawWindow(parent, IntPtr.Zero, IntPtr.Zero,
@@ -505,7 +510,11 @@ namespace AlchemyWallpaper.Platform.Windows
             lock (_renderLock)
             {
                 ComputeRenderSize(out _bufW, out _bufH);
-                CreateBackbufferLocked(_bufW, _bufH);
+                if (!CreateBackbufferLocked(_bufW, _bufH))
+                {
+                    Native.LogDebug(string.Format("CreateBackbuffer failed for {0}x{1}", _bufW, _bufH));
+                    return;
+                }
                 if (_dcomp != null && _winW > 0 && _winH > 0)
                 {
                     string err;
@@ -531,9 +540,13 @@ namespace AlchemyWallpaper.Platform.Windows
             bool bufChanged = (newW != _bufW || newH != _bufH);
             if (bufChanged)
             {
+                if (!CreateBackbufferLocked(newW, newH))
+                {
+                    Native.LogDebug(string.Format("CreateBackbuffer failed on resize to {0}x{1}", newW, newH));
+                    return;
+                }
                 _bufW = newW;
                 _bufH = newH;
-                CreateBackbufferLocked(_bufW, _bufH);
                 if (_managedBackend != null) _managedBackend.Resize(_bufW, _bufH);
                 if (_legacyPlugin != null) _legacyPlugin.Resize(_bufW, _bufH);
             }
@@ -545,10 +558,12 @@ namespace AlchemyWallpaper.Platform.Windows
             }
         }
 
-        private void CreateBackbufferLocked(int w, int h)
+        private bool CreateBackbufferLocked(int w, int h)
         {
             FreeBackbufferLocked();
-            _memDc = Native.CreateCompatibleDC(IntPtr.Zero);
+            IntPtr dc = Native.CreateCompatibleDC(IntPtr.Zero);
+            if (dc == IntPtr.Zero) return false;
+
             Native.BITMAPINFOHEADER bmi = new Native.BITMAPINFOHEADER();
             bmi.biSize = (uint)Marshal.SizeOf(typeof(Native.BITMAPINFOHEADER));
             bmi.biWidth = w;
@@ -556,8 +571,21 @@ namespace AlchemyWallpaper.Platform.Windows
             bmi.biPlanes = 1;
             bmi.biBitCount = 32;
             bmi.biCompression = 0;
-            _dibBmp = Native.CreateDIBSection(_memDc, ref bmi, 0, out _dibBits, IntPtr.Zero, 0);
+
+            IntPtr bits;
+            IntPtr bmp = Native.CreateDIBSection(dc, ref bmi, 0, out bits, IntPtr.Zero, 0);
+            if (bmp == IntPtr.Zero || bits == IntPtr.Zero)
+            {
+                if (bmp != IntPtr.Zero) Native.DeleteObject(bmp);
+                Native.DeleteDC(dc);
+                return false;
+            }
+
+            _memDc = dc;
+            _dibBmp = bmp;
+            _dibBits = bits;
             _oldBmp = Native.SelectObject(_memDc, _dibBmp);
+            return true;
         }
 
         private void FreeBackbufferLocked()
@@ -604,17 +632,74 @@ namespace AlchemyWallpaper.Platform.Windows
             Native.GetWindowThreadProcessId(fg, out pid);
             if (_shellPid != 0 && pid == _shellPid) return false;
 
-            StringBuilder cls = new StringBuilder(64);
-            Native.GetClassName(fg, cls, cls.Capacity);
-            string c = cls.ToString();
+            _fgClassBuf.Length = 0;
+            Native.GetClassName(fg, _fgClassBuf, _fgClassBuf.Capacity);
+            string c = _fgClassBuf.ToString();
             if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd")
                 return false;
 
             Native.RECT r;
             if (!Native.GetWindowRect(fg, out r)) return false;
-            Screen scr = Screen.FromHandle(fg);
-            return r.Left <= scr.Bounds.Left && r.Top <= scr.Bounds.Top &&
-                   r.Right >= scr.Bounds.Right && r.Bottom >= scr.Bounds.Bottom;
+
+            // Pause only when the fullscreen window actually covers the primary desktop monitor
+            // (so a fullscreen app on a secondary display does not freeze the primary wallpaper).
+            Rectangle primary = Screen.PrimaryScreen.Bounds;
+            return r.Left <= primary.Left && r.Top <= primary.Top &&
+                   r.Right >= primary.Right && r.Bottom >= primary.Bottom;
+        }
+
+        private void RecoverDeviceLost(int failedHr, IntPtr hostHwnd)
+        {
+            _deviceLostRetries++;
+            Native.LogDebug(string.Format("D3D11/DXGI device lost (hr=0x{0:X8}); recovery attempt {1}/{2}",
+                failedHr, _deviceLostRetries, MaxDeviceLostRetries));
+
+            lock (_renderLock)
+            {
+                if (_dcomp != null)
+                {
+                    _dcomp.Dispose();
+                    _dcomp = null;
+                }
+            }
+
+            if (_deviceLostRetries > MaxDeviceLostRetries)
+            {
+                Native.LogDebug("DComp device-lost retry cap reached; falling back to GDI.");
+                return;
+            }
+
+            Thread.Sleep(500);
+            if (!_running || _disposing || hostHwnd == IntPtr.Zero) return;
+
+            DCompPresenter next;
+            string info;
+            if (!DCompPresenter.TryCreate(out next, out info))
+            {
+                Native.LogDebug("DComp recovery TryCreate failed: " + info);
+                return;
+            }
+
+            lock (_renderLock)
+            {
+                if (_disposing || !_running)
+                {
+                    next.Dispose();
+                    return;
+                }
+
+                string err;
+                if (!next.AttachTarget(hostHwnd, out err) || !next.Resize(_bufW, _bufH, _winW, _winH, out err))
+                {
+                    Native.LogDebug("DComp recovery attach/resize failed: " + err);
+                    next.Dispose();
+                    return;
+                }
+
+                _dcomp = next;
+                _lastPresentErrHr = 0;
+                Native.LogDebug("DComp device-lost recovery succeeded: " + info);
+            }
         }
 
         private void RenderLoop()
@@ -624,11 +709,23 @@ namespace AlchemyWallpaper.Platform.Windows
             double lastZOrderCheckSec = 0.0;
             double lastMirrorPaintSec = 0.0;
             bool fullscreenPaused = false;
-            IntPtr myHandle = IntPtr.Zero;
-            try { myHandle = Handle; } catch { }
 
             while (_running && !_disposing)
             {
+                IntPtr myHandle = _hostHandle;
+                if (myHandle == IntPtr.Zero)
+                {
+                    Thread.Sleep(50);
+                    continue;
+                }
+
+                if (!_windowedPreview && _attachedParent == IntPtr.Zero)
+                {
+                    // Explorer/Progman absent or restarting — idle until TaskbarCreated reattaches
+                    Thread.Sleep(200);
+                    continue;
+                }
+
                 double frameStartSec = clock.Elapsed.TotalSeconds;
                 AppSettings cfg;
                 lock (_renderLock)
@@ -650,7 +747,7 @@ namespace AlchemyWallpaper.Platform.Windows
                         lastZOrderCheckSec = frameStartSec;
                         try
                         {
-                            if (!_disposing && IsHandleCreated)
+                            if (!_disposing && _hostHandle != IntPtr.Zero)
                                 BeginInvoke((MethodInvoker)EnsureRaisedDesktopZOrder);
                         }
                         catch { }
@@ -677,6 +774,7 @@ namespace AlchemyWallpaper.Platform.Windows
                 }
 
                 bool needGdiInvalidate = false;
+                int deviceLostHr = 0;
                 lock (_renderLock)
                 {
                     if (_disposing || (_managedBackend == null && _legacyPlugin == null) || _dibBits == IntPtr.Zero)
@@ -703,7 +801,11 @@ namespace AlchemyWallpaper.Platform.Windows
                                 hr, _managedBackend != null ? "PureCSharp" : "LegacyDLL", CurrentEffectName,
                                 _dcomp.ShaderActive, _winW, _winH, _bufW, _bufH, _monitorHz));
                         }
-                        if (hr < 0 && hr != _lastPresentErrHr)
+                        if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
+                        {
+                            deviceLostHr = hr;
+                        }
+                        else if (hr < 0 && hr != _lastPresentErrHr)
                         {
                             _lastPresentErrHr = hr;
                             Native.LogDebug(string.Format("DComp Present error: hr=0x{0:X8}", hr));
@@ -711,12 +813,19 @@ namespace AlchemyWallpaper.Platform.Windows
                         else if (hr >= 0)
                         {
                             _lastPresentErrHr = 0;
+                            _deviceLostRetries = 0;
                         }
                     }
                     else if (_dcomp == null)
                     {
                         needGdiInvalidate = true;
                     }
+                }
+
+                if (deviceLostHr != 0)
+                {
+                    RecoverDeviceLost(deviceLostHr, myHandle);
+                    continue;
                 }
 
                 if (needGdiInvalidate && myHandle != IntPtr.Zero)
@@ -816,6 +925,20 @@ namespace AlchemyWallpaper.Platform.Windows
                     }
                 }
 
+                // Fill ONLY the two letterbox/pillarbox black strips (zero flicker, no stale pixels)
+                if (x > 0)
+                {
+                    Native.PatBlt(dstDc, 0, 0, x, dstH, Native.BLACKNESS);
+                    int rightW = dstW - (x + w);
+                    if (rightW > 0) Native.PatBlt(dstDc, x + w, 0, rightW, dstH, Native.BLACKNESS);
+                }
+                if (y > 0)
+                {
+                    Native.PatBlt(dstDc, 0, 0, dstW, y, Native.BLACKNESS);
+                    int botH = dstH - (y + h);
+                    if (botH > 0) Native.PatBlt(dstDc, 0, y + h, dstW, botH, Native.BLACKNESS);
+                }
+
                 Native.SetStretchBltMode(dstDc, Native.HALFTONE);
                 Native.SetBrushOrgEx(dstDc, 0, 0, IntPtr.Zero);
                 return Native.StretchBlt(dstDc, x, y, w, h, _memDc, 0, 0, _bufW, _bufH, Native.SRCCOPY);
@@ -839,7 +962,7 @@ namespace AlchemyWallpaper.Platform.Windows
                 {
                     _firstPresentLogged = true;
                     Native.LogDebug(string.Format("First GDI OnPaint: win={0}x{1} buf={2}x{3} visible={4}",
-                        _winW, _winH, _bufW, _bufH, Native.IsWindowVisible(Handle)));
+                        _winW, _winH, _bufW, _bufH, Native.IsWindowVisible(_hostHandle)));
                 }
             }
             finally
@@ -880,12 +1003,11 @@ namespace AlchemyWallpaper.Platform.Windows
 
             public IntPtr SafeHandle { get { return _cachedHandle; } }
 
-            public PreviewMirrorForm(DesktopWallpaperHost host, Icon appIcon)
+            public PreviewMirrorForm(DesktopWallpaperHost host, Icon sharedIcon)
             {
                 _host = host;
                 Text = "Alchemy Desktop — Предпросмотр";
-                Icon resolved = appIcon != null ? appIcon : TryExtractExeIcon();
-                if (resolved != null) Icon = resolved;
+                if (sharedIcon != null) Icon = sharedIcon;
                 FormBorderStyle = FormBorderStyle.Sizable;
                 ClientSize = new Size(960, 540);
                 MinimumSize = new Size(320, 180);

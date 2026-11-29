@@ -175,18 +175,24 @@ namespace AlchemyWallpaper.UI
 
                 if (SubtleSheen)
                 {
-                    Region oldClip = g.Clip;
-                    g.SetClip(path);
-                    RectangleF sheenRect = new RectangleF(0f, 0f, Width, Math.Min(Height * 0.42f, 36f));
-                    using (LinearGradientBrush sheen = new LinearGradientBrush(
-                        sheenRect,
-                        Color.FromArgb(26, 190, 232, 255),
-                        Color.FromArgb(0, 190, 232, 255),
-                        LinearGradientMode.Vertical))
+                    GraphicsState state = g.Save();
+                    try
                     {
-                        g.FillRectangle(sheen, sheenRect);
+                        g.SetClip(path);
+                        RectangleF sheenRect = new RectangleF(0f, 0f, Width, Math.Min(Height * 0.42f, 36f));
+                        using (LinearGradientBrush sheen = new LinearGradientBrush(
+                            sheenRect,
+                            Color.FromArgb(26, 190, 232, 255),
+                            Color.FromArgb(0, 190, 232, 255),
+                            LinearGradientMode.Vertical))
+                        {
+                            g.FillRectangle(sheen, sheenRect);
+                        }
                     }
-                    g.Clip = oldClip;
+                    finally
+                    {
+                        g.Restore(state);
+                    }
                 }
 
                 using (Pen borderPen = new Pen(BorderColor, 1f))
@@ -616,40 +622,46 @@ namespace AlchemyWallpaper.UI
                 }
 
                 // Aero upper glass reflection
-                Region oldClip = g.Clip;
-                g.SetClip(path);
-                RectangleF gloss = new RectangleF(0f, 0f, Width, Height * 0.48f);
-                using (LinearGradientBrush gb = new LinearGradientBrush(
-                    gloss,
-                    Color.FromArgb(_selected ? 72 : 38, 255, 255, 255),
-                    Color.FromArgb(4, 255, 255, 255),
-                    LinearGradientMode.Vertical))
+                GraphicsState state = g.Save();
+                try
                 {
-                    g.FillRectangle(gb, gloss);
-                }
-
-                // Active luminous cyan underline for tab buttons
-                if (IsTabStyle && _selected)
-                {
-                    using (LinearGradientBrush glowBar = new LinearGradientBrush(
-                        new RectangleF(8f, Height - 3.5f, Math.Max(10f, Width - 16f), 3f),
-                        Color.FromArgb(20, 82, 222, 255),
-                        Color.FromArgb(255, 110, 232, 255),
-                        LinearGradientMode.Horizontal))
+                    g.SetClip(path);
+                    RectangleF gloss = new RectangleF(0f, 0f, Width, Height * 0.48f);
+                    using (LinearGradientBrush gb = new LinearGradientBrush(
+                        gloss,
+                        Color.FromArgb(_selected ? 72 : 38, 255, 255, 255),
+                        Color.FromArgb(4, 255, 255, 255),
+                        LinearGradientMode.Vertical))
                     {
-                        ColorBlend cb = new ColorBlend(3);
-                        cb.Colors = new Color[]
+                        g.FillRectangle(gb, gloss);
+                    }
+
+                    // Active luminous cyan underline for tab buttons
+                    if (IsTabStyle && _selected)
+                    {
+                        using (LinearGradientBrush glowBar = new LinearGradientBrush(
+                            new RectangleF(8f, Height - 3.5f, Math.Max(10f, Width - 16f), 3f),
+                            Color.FromArgb(20, 82, 222, 255),
+                            Color.FromArgb(255, 110, 232, 255),
+                            LinearGradientMode.Horizontal))
                         {
-                            Color.FromArgb(30, 82, 222, 255),
-                            Color.FromArgb(255, 120, 236, 255),
-                            Color.FromArgb(30, 82, 222, 255)
-                        };
-                        cb.Positions = new float[] { 0f, 0.5f, 1f };
-                        glowBar.InterpolationColors = cb;
-                        g.FillRectangle(glowBar, 8f, Height - 3.5f, Math.Max(10f, Width - 16f), 2.8f);
+                            ColorBlend cb = new ColorBlend(3);
+                            cb.Colors = new Color[]
+                            {
+                                Color.FromArgb(30, 82, 222, 255),
+                                Color.FromArgb(255, 120, 236, 255),
+                                Color.FromArgb(30, 82, 222, 255)
+                            };
+                            cb.Positions = new float[] { 0f, 0.5f, 1f };
+                            glowBar.InterpolationColors = cb;
+                            g.FillRectangle(glowBar, 8f, Height - 3.5f, Math.Max(10f, Width - 16f), 2.8f);
+                        }
                     }
                 }
-                g.Clip = oldClip;
+                finally
+                {
+                    g.Restore(state);
+                }
 
                 using (Pen bp = new Pen(borderCol, 1f))
                 {
@@ -850,6 +862,7 @@ namespace AlchemyWallpaper.UI
         private readonly int _max;
         private readonly int _step;
         private int _value;
+        private readonly Font _valFont;
         private bool _dragging;
         private bool _hovered;
         private bool _muted;
@@ -866,6 +879,7 @@ namespace AlchemyWallpaper.UI
             _step = Math.Max(1, step);
             _value = min;
             _formatter = formatter;
+            _valFont = new Font("Consolas", 8.5f, FontStyle.Bold);
 
             SetStyle(
                 ControlStyles.AllPaintingInWmPaint
@@ -985,16 +999,13 @@ namespace AlchemyWallpaper.UI
                 g.DrawPath(pillBorder, pillPath);
             }
 
-            using (Font valFont = new Font("Consolas", 8.5f, FontStyle.Bold))
-            {
-                TextRenderer.DrawText(
-                    g,
-                    valText,
-                    valFont,
-                    pillRect,
-                    _muted ? AeroTheme.TextMuted : AeroTheme.CyanGlow,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-            }
+            TextRenderer.DrawText(
+                g,
+                valText,
+                _valFont,
+                pillRect,
+                _muted ? AeroTheme.TextMuted : AeroTheme.CyanGlow,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
             // Recessed obsidian groove track
             float padX = 9f;
@@ -1164,6 +1175,15 @@ namespace AlchemyWallpaper.UI
                 e.Handled = true;
             }
         }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _valFont != null)
+            {
+                _valFont.Dispose();
+            }
+            base.Dispose(disposing);
+        }
     }
 
     internal sealed class AeroToggle : Control
@@ -1239,13 +1259,19 @@ namespace AlchemyWallpaper.UI
                 }
 
                 // Subtle top glass sheen on capsule
-                Region oldClip = g.Clip;
-                g.SetClip(track);
-                using (SolidBrush sheen = new SolidBrush(Color.FromArgb(_checked ? 62 : 24, 255, 255, 255)))
+                GraphicsState state = g.Save();
+                try
                 {
-                    g.FillRectangle(sheen, swX, swY, swW, swH * 0.45f);
+                    g.SetClip(track);
+                    using (SolidBrush sheen = new SolidBrush(Color.FromArgb(_checked ? 62 : 24, 255, 255, 255)))
+                    {
+                        g.FillRectangle(sheen, swX, swY, swW, swH * 0.45f);
+                    }
                 }
-                g.Clip = oldClip;
+                finally
+                {
+                    g.Restore(state);
+                }
 
                 Color borderCol = _checked
                     ? Color.FromArgb(128, 230, 255)
@@ -1456,6 +1482,17 @@ namespace AlchemyWallpaper.UI
     internal sealed class AlchemyMiniViewport : Control
     {
         private readonly IWallpaperController _controller;
+        private readonly Font _badgeFont;
+        private readonly Font _effectFont;
+        private readonly Font _hudFont;
+        private readonly Font _vuChannelFont;
+        private readonly SolidBrush _vuCyanBrush;
+        private readonly SolidBrush _vuEmeraldBrush;
+        private readonly SolidBrush _vuAmberBrush;
+        private readonly SolidBrush _vuCyanHoldBrush;
+        private readonly SolidBrush _vuEmeraldHoldBrush;
+        private readonly SolidBrush _vuAmberHoldBrush;
+        private readonly SolidBrush _vuDimBrush;
         private Bitmap _frameBmp;
         private bool _hasLiveFrame;
         private float _peakL;
@@ -1473,6 +1510,17 @@ namespace AlchemyWallpaper.UI
         public AlchemyMiniViewport(IWallpaperController controller)
         {
             _controller = controller;
+            _badgeFont = new Font("Segoe UI Semibold", 7.5f, FontStyle.Bold);
+            _effectFont = new Font("Segoe UI Semibold", 7.75f, FontStyle.Regular);
+            _hudFont = new Font("Segoe UI Semibold", 8f, FontStyle.Regular);
+            _vuChannelFont = new Font("Consolas", 7f, FontStyle.Bold);
+            _vuCyanBrush = new SolidBrush(Color.FromArgb(44, 198, 255));
+            _vuEmeraldBrush = new SolidBrush(Color.FromArgb(58, 232, 166));
+            _vuAmberBrush = new SolidBrush(Color.FromArgb(255, 188, 72));
+            _vuCyanHoldBrush = new SolidBrush(Color.FromArgb(215, 44, 198, 255));
+            _vuEmeraldHoldBrush = new SolidBrush(Color.FromArgb(215, 58, 232, 166));
+            _vuAmberHoldBrush = new SolidBrush(Color.FromArgb(215, 255, 188, 72));
+            _vuDimBrush = new SolidBrush(Color.FromArgb(20, 32, 52));
             BadgeText = "LIVE";
             EffectNameText = string.Empty;
             HudLeftText = "D3D11 + DComp";
@@ -1571,51 +1619,56 @@ namespace AlchemyWallpaper.UI
                 Rectangle canvas = GetCanvasRect();
                 using (GraphicsPath canvasPath = AeroTheme.CreateRoundedRect(canvas.X, canvas.Y, canvas.Width, canvas.Height, 7f))
                 {
-                    Region oldClip = g.Clip;
-                    g.SetClip(canvasPath);
+                    GraphicsState state = g.Save();
+                    try
+                    {
+                        g.SetClip(canvasPath);
 
-                    if (_hasLiveFrame && _frameBmp != null)
-                    {
-                        g.DrawImageUnscaled(_frameBmp, canvas.X, canvas.Y);
-                    }
-                    else
-                    {
-                        PaintFallbackPlasma(g, canvas);
-                    }
+                        if (_hasLiveFrame && _frameBmp != null)
+                        {
+                            g.DrawImageUnscaled(_frameBmp, canvas.X, canvas.Y);
+                        }
+                        else
+                        {
+                            PaintFallbackPlasma(g, canvas);
+                        }
 
-                    // Subtle dark vignette at bottom for HUD legibility
-                    Rectangle vigRect = new Rectangle(canvas.X, canvas.Bottom - 32, canvas.Width, 32);
-                    using (LinearGradientBrush vig = new LinearGradientBrush(
-                        vigRect,
-                        Color.FromArgb(0, 4, 8, 16),
-                        Color.FromArgb(175, 4, 8, 16),
-                        LinearGradientMode.Vertical))
-                    {
-                        g.FillRectangle(vig, vigRect);
-                    }
-
-                    // Classic WMP curved Aero top glass reflection
-                    using (GraphicsPath sheenPath = new GraphicsPath())
-                    {
-                        sheenPath.AddRectangle(new RectangleF(canvas.X, canvas.Y, canvas.Width, canvas.Height * 0.34f));
-                        using (LinearGradientBrush sheen = new LinearGradientBrush(
-                            new RectangleF(canvas.X, canvas.Y, canvas.Width, canvas.Height * 0.34f),
-                            Color.FromArgb(34, 210, 242, 255),
-                            Color.FromArgb(0, 210, 242, 255),
+                        // Subtle dark vignette at bottom for HUD legibility
+                        Rectangle vigRect = new Rectangle(canvas.X, canvas.Bottom - 32, canvas.Width, 32);
+                        using (LinearGradientBrush vig = new LinearGradientBrush(
+                            vigRect,
+                            Color.FromArgb(0, 4, 8, 16),
+                            Color.FromArgb(175, 4, 8, 16),
                             LinearGradientMode.Vertical))
                         {
-                            g.FillPath(sheen, sheenPath);
+                            g.FillRectangle(vig, vigRect);
                         }
+
+                        // Classic WMP curved Aero top glass reflection
+                        using (GraphicsPath sheenPath = new GraphicsPath())
+                        {
+                            sheenPath.AddRectangle(new RectangleF(canvas.X, canvas.Y, canvas.Width, canvas.Height * 0.34f));
+                            using (LinearGradientBrush sheen = new LinearGradientBrush(
+                                new RectangleF(canvas.X, canvas.Y, canvas.Width, canvas.Height * 0.34f),
+                                Color.FromArgb(34, 210, 242, 255),
+                                Color.FromArgb(0, 210, 242, 255),
+                                LinearGradientMode.Vertical))
+                            {
+                                g.FillPath(sheen, sheenPath);
+                            }
+                        }
+
+                        // Top-left LIVE / PAUSED pill badge & top-right active effect pill
+                        int leftBadgeRight = PaintCornerBadge(g, canvas);
+                        PaintEffectNameBadge(g, canvas, leftBadgeRight);
+
+                        // Bottom HUD telemetry chips
+                        PaintHudOverlay(g, canvas);
                     }
-
-                    // Top-left LIVE / PAUSED pill badge & top-right active effect pill
-                    int leftBadgeRight = PaintCornerBadge(g, canvas);
-                    PaintEffectNameBadge(g, canvas, leftBadgeRight);
-
-                    // Bottom HUD telemetry chips
-                    PaintHudOverlay(g, canvas);
-
-                    g.Clip = oldClip;
+                    finally
+                    {
+                        g.Restore(state);
+                    }
 
                     using (Pen innerRim = new Pen(Color.FromArgb(90, 92, 162, 224), 1f))
                     {
@@ -1658,35 +1711,32 @@ namespace AlchemyWallpaper.UI
         private int PaintCornerBadge(Graphics g, Rectangle canvas)
         {
             string txt = string.IsNullOrEmpty(BadgeText) ? "LIVE" : BadgeText;
-            using (Font bf = new Font("Segoe UI Semibold", 7.5f, FontStyle.Bold))
+            Size ts = TextRenderer.MeasureText(txt, _badgeFont, new Size(120, 20), TextFormatFlags.NoPadding);
+            int w = ts.Width + 20;
+            int h = 18;
+            Rectangle r = new Rectangle(canvas.X + 8, canvas.Y + 7, w, h);
+
+            using (GraphicsPath p = AeroTheme.CreateRoundedRect(r.X, r.Y, r.Width, r.Height, 9f))
+            using (SolidBrush bg = new SolidBrush(Color.FromArgb(175, 8, 14, 26)))
+            using (Pen border = new Pen(IsPausedBadge ? AeroTheme.AmberGlow : Color.FromArgb(165, 76, 222, 255), 1f))
             {
-                Size ts = TextRenderer.MeasureText(txt, bf, new Size(120, 20), TextFormatFlags.NoPadding);
-                int w = ts.Width + 20;
-                int h = 18;
-                Rectangle r = new Rectangle(canvas.X + 8, canvas.Y + 7, w, h);
-
-                using (GraphicsPath p = AeroTheme.CreateRoundedRect(r.X, r.Y, r.Width, r.Height, 9f))
-                using (SolidBrush bg = new SolidBrush(Color.FromArgb(175, 8, 14, 26)))
-                using (Pen border = new Pen(IsPausedBadge ? AeroTheme.AmberGlow : Color.FromArgb(165, 76, 222, 255), 1f))
-                {
-                    g.FillPath(bg, p);
-                    g.DrawPath(border, p);
-                }
-
-                Color dotCol = IsPausedBadge ? AeroTheme.AmberGlow : AeroTheme.EmeraldGlow;
-                using (SolidBrush dot = new SolidBrush(dotCol))
-                {
-                    g.FillEllipse(dot, r.X + 6, r.Y + 6, 6, 6);
-                }
-
-                Rectangle tr = new Rectangle(r.X + 14, r.Y, r.Width - 16, r.Height);
-                TextRenderer.DrawText(
-                    g, txt, bf, tr,
-                    Color.FromArgb(240, 248, 255),
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-
-                return r.Right;
+                g.FillPath(bg, p);
+                g.DrawPath(border, p);
             }
+
+            Color dotCol = IsPausedBadge ? AeroTheme.AmberGlow : AeroTheme.EmeraldGlow;
+            using (SolidBrush dot = new SolidBrush(dotCol))
+            {
+                g.FillEllipse(dot, r.X + 6, r.Y + 6, 6, 6);
+            }
+
+            Rectangle tr = new Rectangle(r.X + 14, r.Y, r.Width - 16, r.Height);
+            TextRenderer.DrawText(
+                g, txt, _badgeFont, tr,
+                Color.FromArgb(240, 248, 255),
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+
+            return r.Right;
         }
 
         private void PaintEffectNameBadge(Graphics g, Rectangle canvas, int leftBadgeRight)
@@ -1698,79 +1748,73 @@ namespace AlchemyWallpaper.UI
             if (maxAvailW < 64)
                 return;
 
-            using (Font ef = new Font("Segoe UI Semibold", 7.75f, FontStyle.Regular))
+            Size ts = TextRenderer.MeasureText(EffectNameText, _effectFont, new Size(maxAvailW, 18), TextFormatFlags.NoPadding);
+            int w = Math.Min(maxAvailW, ts.Width + 22);
+            int h = 18;
+            Rectangle r = new Rectangle(canvas.Right - 8 - w, canvas.Y + 7, w, h);
+
+            using (GraphicsPath p = AeroTheme.CreateRoundedRect(r.X, r.Y, r.Width, r.Height, 9f))
+            using (SolidBrush bg = new SolidBrush(Color.FromArgb(172, 8, 15, 28)))
+            using (Pen border = new Pen(Color.FromArgb(130, 118, 186, 248), 1f))
             {
-                Size ts = TextRenderer.MeasureText(EffectNameText, ef, new Size(maxAvailW, 18), TextFormatFlags.NoPadding);
-                int w = Math.Min(maxAvailW, ts.Width + 22);
-                int h = 18;
-                Rectangle r = new Rectangle(canvas.Right - 8 - w, canvas.Y + 7, w, h);
-
-                using (GraphicsPath p = AeroTheme.CreateRoundedRect(r.X, r.Y, r.Width, r.Height, 9f))
-                using (SolidBrush bg = new SolidBrush(Color.FromArgb(172, 8, 15, 28)))
-                using (Pen border = new Pen(Color.FromArgb(130, 118, 186, 248), 1f))
-                {
-                    g.FillPath(bg, p);
-                    g.DrawPath(border, p);
-                }
-
-                // Small glowing Alchemy diamond accent
-                float dx = r.X + 9f;
-                float dy = r.Y + r.Height * 0.5f;
-                PointF[] diamond = new PointF[]
-                {
-                    new PointF(dx, dy - 3f),
-                    new PointF(dx + 3f, dy),
-                    new PointF(dx, dy + 3f),
-                    new PointF(dx - 3f, dy)
-                };
-                using (SolidBrush db = new SolidBrush(AeroTheme.GoldAccent))
-                {
-                    g.FillPolygon(db, diamond);
-                }
-
-                Rectangle tr = new Rectangle(r.X + 15, r.Y, Math.Max(10, r.Width - 20), r.Height);
-                TextRenderer.DrawText(
-                    g, EffectNameText, ef, tr,
-                    Color.FromArgb(232, 244, 255),
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                g.FillPath(bg, p);
+                g.DrawPath(border, p);
             }
+
+            // Small glowing Alchemy diamond accent
+            float dx = r.X + 9f;
+            float dy = r.Y + r.Height * 0.5f;
+            PointF[] diamond = new PointF[]
+            {
+                new PointF(dx, dy - 3f),
+                new PointF(dx + 3f, dy),
+                new PointF(dx, dy + 3f),
+                new PointF(dx - 3f, dy)
+            };
+            using (SolidBrush db = new SolidBrush(AeroTheme.GoldAccent))
+            {
+                g.FillPolygon(db, diamond);
+            }
+
+            Rectangle tr = new Rectangle(r.X + 15, r.Y, Math.Max(10, r.Width - 20), r.Height);
+            TextRenderer.DrawText(
+                g, EffectNameText, _effectFont, tr,
+                Color.FromArgb(232, 244, 255),
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
 
         private void PaintHudOverlay(Graphics g, Rectangle canvas)
         {
-            using (Font hf = new Font("Segoe UI Semibold", 8f, FontStyle.Regular))
+            if (!string.IsNullOrEmpty(HudLeftText))
             {
-                if (!string.IsNullOrEmpty(HudLeftText))
-                {
-                    Rectangle lr = new Rectangle(canvas.X + 10, canvas.Bottom - 22, canvas.Width / 2 + 40, 18);
-                    TextRenderer.DrawText(
-                        g, HudLeftText, hf, lr,
-                        Color.FromArgb(215, 232, 252),
-                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-                }
+                Rectangle lr = new Rectangle(canvas.X + 10, canvas.Bottom - 22, canvas.Width / 2 + 40, 18);
+                TextRenderer.DrawText(
+                    g, HudLeftText, _hudFont, lr,
+                    Color.FromArgb(215, 232, 252),
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
 
-                if (!string.IsNullOrEmpty(HudRightText))
+            if (!string.IsNullOrEmpty(HudRightText))
+            {
+                Size rs = TextRenderer.MeasureText(HudRightText, _hudFont, new Size(canvas.Width / 2, 18), TextFormatFlags.NoPadding);
+                int pillW = Math.Min(canvas.Width / 2, rs.Width + 22);
+                Rectangle pill = new Rectangle(canvas.Right - pillW - 8, canvas.Bottom - 23, pillW, 18);
+                using (GraphicsPath pp = AeroTheme.CreateRoundedRect(pill.X, pill.Y, pill.Width, pill.Height, 9f))
+                using (SolidBrush pbg = new SolidBrush(Color.FromArgb(170, 8, 15, 28)))
+                using (Pen pb = new Pen(Color.FromArgb(120, HudRightDotColor), 1f))
                 {
-                    Size rs = TextRenderer.MeasureText(HudRightText, hf, new Size(canvas.Width / 2, 18), TextFormatFlags.NoPadding);
-                    int pillW = Math.Min(canvas.Width / 2, rs.Width + 22);
-                    Rectangle pill = new Rectangle(canvas.Right - pillW - 8, canvas.Bottom - 23, pillW, 18);
-                    using (GraphicsPath pp = AeroTheme.CreateRoundedRect(pill.X, pill.Y, pill.Width, pill.Height, 9f))
-                    using (SolidBrush pbg = new SolidBrush(Color.FromArgb(170, 8, 15, 28)))
-                    using (Pen pb = new Pen(Color.FromArgb(120, HudRightDotColor), 1f))
-                    {
-                        g.FillPath(pbg, pp);
-                        g.DrawPath(pb, pp);
-                    }
-                    using (SolidBrush db = new SolidBrush(HudRightDotColor))
-                    {
-                        g.FillEllipse(db, pill.X + 6, pill.Y + 6, 6, 6);
-                    }
-                    Rectangle tr = new Rectangle(pill.X + 15, pill.Y, pill.Width - 18, pill.Height);
-                    TextRenderer.DrawText(
-                        g, HudRightText, hf, tr,
-                        Color.FromArgb(236, 246, 255),
-                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                    g.FillPath(pbg, pp);
+                    g.DrawPath(pb, pp);
                 }
+                using (SolidBrush db = new SolidBrush(HudRightDotColor))
+                {
+                    g.FillEllipse(db, pill.X + 6, pill.Y + 6, 6, 6);
+                }
+                Rectangle tr = new Rectangle(pill.X + 15, pill.Y, pill.Width - 18, pill.Height);
+                TextRenderer.DrawText(
+                    g, HudRightText, _hudFont, tr,
+                    Color.FromArgb(236, 246, 255),
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
         }
 
@@ -1782,17 +1826,14 @@ namespace AlchemyWallpaper.UI
             int barH = 6;
             int gap = 4;
 
-            using (Font chFont = new Font("Consolas", 7f, FontStyle.Bold))
-            {
-                TextRenderer.DrawText(g, "L", chFont, new Rectangle(canvas.X, topY - 2, 14, barH + 4), AeroTheme.TextMuted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-                TextRenderer.DrawText(g, "R", chFont, new Rectangle(canvas.X, topY + barH + gap - 2, 14, barH + 4), AeroTheme.TextMuted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            }
+            TextRenderer.DrawText(g, "L", _vuChannelFont, new Rectangle(canvas.X, topY - 2, 14, barH + 4), AeroTheme.TextMuted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g, "R", _vuChannelFont, new Rectangle(canvas.X, topY + barH + gap - 2, 14, barH + 4), AeroTheme.TextMuted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 
             DrawVuBar(g, leftX, topY, barW, barH, _peakL, _holdL);
             DrawVuBar(g, leftX, topY + barH + gap, barW, barH, _peakR, _holdR);
         }
 
-        private static void DrawVuBar(Graphics g, int x, int y, int w, int h, float level, float hold)
+        private void DrawVuBar(Graphics g, int x, int y, int w, int h, float level, float hold)
         {
             const int segments = 44;
             float segGap = 2f;
@@ -1808,38 +1849,51 @@ namespace AlchemyWallpaper.UI
                 if (sx + segW > x + w + 1) break;
 
                 float t = (float)i / (segments - 1);
-                Color litColor;
-                if (t < 0.55f)
-                    litColor = Color.FromArgb(44, 198, 255);
-                else if (t < 0.80f)
-                    litColor = Color.FromArgb(58, 232, 166);
-                else
-                    litColor = Color.FromArgb(255, 188, 72);
-
                 bool isLit = i < litCount;
                 bool isHold = (i == holdIdx) && holdIdx >= litCount;
 
-                Color fill;
+                SolidBrush brush;
                 if (isLit)
-                    fill = litColor;
-                else if (isHold)
-                    fill = Color.FromArgb(215, litColor);
-                else
-                    fill = Color.FromArgb(20, 32, 52);
-
-                using (SolidBrush sb = new SolidBrush(fill))
                 {
-                    g.FillRectangle(sb, sx, y, segW, h);
+                    if (t < 0.55f) brush = _vuCyanBrush;
+                    else if (t < 0.80f) brush = _vuEmeraldBrush;
+                    else brush = _vuAmberBrush;
                 }
+                else if (isHold)
+                {
+                    if (t < 0.55f) brush = _vuCyanHoldBrush;
+                    else if (t < 0.80f) brush = _vuEmeraldHoldBrush;
+                    else brush = _vuAmberHoldBrush;
+                }
+                else
+                {
+                    brush = _vuDimBrush;
+                }
+
+                g.FillRectangle(brush, sx, y, segW, h);
             }
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && _frameBmp != null)
+            if (disposing)
             {
-                _frameBmp.Dispose();
-                _frameBmp = null;
+                if (_frameBmp != null)
+                {
+                    _frameBmp.Dispose();
+                    _frameBmp = null;
+                }
+                if (_badgeFont != null) _badgeFont.Dispose();
+                if (_effectFont != null) _effectFont.Dispose();
+                if (_hudFont != null) _hudFont.Dispose();
+                if (_vuChannelFont != null) _vuChannelFont.Dispose();
+                if (_vuCyanBrush != null) _vuCyanBrush.Dispose();
+                if (_vuEmeraldBrush != null) _vuEmeraldBrush.Dispose();
+                if (_vuAmberBrush != null) _vuAmberBrush.Dispose();
+                if (_vuCyanHoldBrush != null) _vuCyanHoldBrush.Dispose();
+                if (_vuEmeraldHoldBrush != null) _vuEmeraldHoldBrush.Dispose();
+                if (_vuAmberHoldBrush != null) _vuAmberHoldBrush.Dispose();
+                if (_vuDimBrush != null) _vuDimBrush.Dispose();
             }
             base.Dispose(disposing);
         }

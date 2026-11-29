@@ -32,6 +32,8 @@ namespace AlchemyWallpaper.Core
         private interface IMMDevice
         {
             int Activate(ref Guid iid, uint dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+            int OpenPropertyStore(int stgmAccess, out IntPtr ppProperties);
+            int GetId([MarshalAs(UnmanagedType.LPWStr)] out string ppstrId);
         }
 
         [ComImport, Guid("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -157,6 +159,9 @@ namespace AlchemyWallpaper.Core
                         continue;
                     }
 
+                    string activeDeviceId = null;
+                    try { device.GetId(out activeDeviceId); } catch { }
+
                     Guid iidClient = IID_IAudioClient;
                     object clientObj;
                     if (device.Activate(ref iidClient, CLSCTX_ALL, IntPtr.Zero, out clientObj) != 0)
@@ -207,6 +212,7 @@ namespace AlchemyWallpaper.Core
                     }
 
                     byte[] tmp = new byte[65536];
+                    long lastEndpointCheckTicks = _clock.ElapsedTicks;
                     while (_running)
                     {
                         uint packetFrames;
@@ -215,6 +221,34 @@ namespace AlchemyWallpaper.Core
 
                         if (packetFrames == 0)
                         {
+                            // Detect default playback device switch (e.g. speakers -> headphones) when silent >3s
+                            long nowTicks = _clock.ElapsedTicks;
+                            long lastSig = Interlocked.Read(ref _lastSignalTicks);
+                            double silentAge = lastSig == 0 ? 999.0 : (nowTicks - lastSig) / (double)Stopwatch.Frequency;
+                            double sinceCheck = (nowTicks - lastEndpointCheckTicks) / (double)Stopwatch.Frequency;
+                            if (!string.IsNullOrEmpty(activeDeviceId) && silentAge > 3.0 && sinceCheck >= 1.5)
+                            {
+                                lastEndpointCheckTicks = nowTicks;
+                                IMMDevice checkDev = null;
+                                try
+                                {
+                                    if (enumerator.GetDefaultAudioEndpoint(ERender, EConsole, out checkDev) == 0 && checkDev != null)
+                                    {
+                                        string curId;
+                                        if (checkDev.GetId(out curId) == 0 && !string.IsNullOrEmpty(curId) && !string.Equals(curId, activeDeviceId, StringComparison.Ordinal))
+                                            break; // Default endpoint changed -> reconnect!
+                                    }
+                                }
+                                catch { }
+                                finally
+                                {
+                                    if (checkDev != null)
+                                    {
+                                        try { Marshal.FinalReleaseComObject(checkDev); } catch { }
+                                    }
+                                }
+                            }
+
                             Thread.Sleep(8);
                             continue;
                         }
@@ -231,12 +265,15 @@ namespace AlchemyWallpaper.Core
 
                             try
                             {
-                                int bytes = (int)(framesRead * blockAlign);
-                                if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) == 0 && bytes > 0)
+                                if (dataPtr != IntPtr.Zero && (flags & AUDCLNT_BUFFERFLAGS_SILENT) == 0)
                                 {
-                                    if (bytes > tmp.Length) tmp = new byte[bytes];
-                                    Marshal.Copy(dataPtr, tmp, 0, bytes);
-                                    IngestSamples(tmp, (int)framesRead, channels, bitsPerSample, blockAlign, isFloat);
+                                    int bytes = (int)(framesRead * blockAlign);
+                                    if (bytes > 0)
+                                    {
+                                        if (bytes > tmp.Length) tmp = new byte[bytes];
+                                        Marshal.Copy(dataPtr, tmp, 0, bytes);
+                                        IngestSamples(tmp, (int)framesRead, channels, bitsPerSample, blockAlign, isFloat);
+                                    }
                                 }
                             }
                             finally
@@ -278,17 +315,19 @@ namespace AlchemyWallpaper.Core
 
         private void IngestSamples(byte[] buf, int frames, int channels, int bitsPerSample, int blockAlign, bool isFloat)
         {
-            if (channels < 1 || blockAlign < 2) return;
-            float maxAbs = 0f;
             int step = bitsPerSample / 8;
+            if (buf == null || channels < 1 || step < 2 || blockAlign < step) return;
+            float maxAbs = 0f;
+            int rightOffset = channels > 1 ? step : 0;
 
             lock (_lock)
             {
                 for (int f = 0; f < frames; f++)
                 {
                     int off = f * blockAlign;
+                    if (off < 0 || off + rightOffset + step > buf.Length) break;
                     float l = ReadSample(buf, off, bitsPerSample, isFloat);
-                    float r = channels > 1 ? ReadSample(buf, off + step, bitsPerSample, isFloat) : l;
+                    float r = channels > 1 ? ReadSample(buf, off + rightOffset, bitsPerSample, isFloat) : l;
                     if (l > 1f) l = 1f; else if (l < -1f) l = -1f;
                     if (r > 1f) r = 1f; else if (r < -1f) r = -1f;
 
@@ -309,6 +348,11 @@ namespace AlchemyWallpaper.Core
         {
             if (isFloat && bits == 32) return BitConverter.ToSingle(buf, off);
             if (!isFloat && bits == 16) return BitConverter.ToInt16(buf, off) / 32768f;
+            if (!isFloat && bits == 24)
+            {
+                int s = buf[off] | (buf[off + 1] << 8) | ((sbyte)buf[off + 2] << 16);
+                return s / 8388608f;
+            }
             if (!isFloat && bits == 32) return BitConverter.ToInt32(buf, off) / 2147483648f;
             return 0f;
         }
@@ -339,11 +383,27 @@ namespace AlchemyWallpaper.Core
 
         public void FillVisualData(ref AimpVisualData vd, AppSettings settings)
         {
-            AppSettings cfg = settings != null ? settings : _fallbackSettings;
-
             double nowSec = _clock.Elapsed.TotalSeconds;
             double dt = nowSec - _lastFrameSec;
             _lastFrameSec = nowSec;
+            FillVisualDataCore(ref vd, settings, dt, -1.0);
+        }
+
+        // Deterministic step helper for headless tests (advances phase/smoothing cleanly without wall-clock flakiness).
+        public void StepDeterministic(ref AimpVisualData vd, AppSettings settings, double dtSec)
+        {
+            StepDeterministic(ref vd, settings, dtSec, -1.0);
+        }
+
+        public void StepDeterministic(ref AimpVisualData vd, AppSettings settings, double dtSec, double overrideSilentSec)
+        {
+            FillVisualDataCore(ref vd, settings, dtSec, overrideSilentSec);
+        }
+
+        private void FillVisualDataCore(ref AimpVisualData vd, AppSettings settings, double dt, double overrideSilentSec)
+        {
+            AppSettings cfg = settings != null ? settings : _fallbackSettings;
+
             if (dt < 0.0005) dt = 0.0005;
             else if (dt > 0.1) dt = 0.1;
 
@@ -358,8 +418,16 @@ namespace AlchemyWallpaper.Core
             _oscPhase += dt * oscSpeed;
             double t = _oscPhase;
 
-            long lastTicks = Interlocked.Read(ref _lastSignalTicks);
-            double silentSec = lastTicks == 0 ? 999.0 : (_clock.ElapsedTicks - lastTicks) / (double)Stopwatch.Frequency;
+            double silentSec;
+            if (overrideSilentSec >= 0.0)
+            {
+                silentSec = overrideSilentSec;
+            }
+            else
+            {
+                long lastTicks = Interlocked.Read(ref _lastSignalTicks);
+                silentSec = lastTicks == 0 ? 999.0 : (_clock.ElapsedTicks - lastTicks) / (double)Stopwatch.Frequency;
+            }
             bool hasLiveAudio = silentSec < silenceTimeout;
 
             bool usesLive = (mode == OscillationMode.Auto || mode == OscillationMode.SystemOnly);

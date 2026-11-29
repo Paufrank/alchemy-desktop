@@ -1,11 +1,11 @@
 # Портирование на Linux и macOS / Cross-Platform Porting Roadmap
 
-Начиная с **v3.0**, ядро визуализации (`src/Core/Alchemy/`) переписано на **100% чистом открытом C# (MIT)** без зависимостей от Win32, GDI, `System.Drawing` и сторонних DLL, и собирается + тестируется на **Ubuntu Linux (.NET 8)** в GitHub Actions!
+Начиная с **v3.1**, ядро визуализации (`src/Core/Alchemy/`) представляет собой **100% чистый открытый C#-порт MIT WMP Alchemy** без зависимостей от Win32, GDI, `System.Drawing` и сторонних DLL, с комбинаторным многослотовым движком Random, аутентичной 32 Гц физикой + темпоральной интерполяцией для 165 Гц, и собирается + тестируется на **Ubuntu Linux (.NET 8)** в GitHub Actions!
 
-| Слой | Текущий статус (v3.0) | Роль при портировании на Linux / macOS |
+| Слой | Текущий статус (v3.1) | Роль при портировании на Linux / macOS |
 | --- | --- | --- |
-| `src/Core/` (`AlchemyCore.csproj`) | **Готово и проверено на Linux CI** (`ManagedAlchemyBackend`, 5 пресетов, LUT-ядра + SWAR-блюр, 512-pt FFT, 6 генераторов осцилляции, настройки, RU/EN `L10n`) | **Переносится без изменений** (`dotnet build src/Core/AlchemyCore.csproj`). У `AudioEngine` платформозависим только источник PCM-сэмплов (достаточно вызывать `PushStereoSamples(left, right, count)`). |
-| `src/Platform/Windows/` | `DCompPresenter` (D3D11 + HLSL + DirectComposition), `DesktopWallpaperHost` (`Progman`/`WorkerW`) | **Заменяется** на `src/Platform/Linux/` или `src/Platform/macOS/`. |
+| `src/Core/` (`AlchemyCore.csproj`) | **Готово и проверено на Linux CI** (`ManagedAlchemyBackend` с `DrawToBgra`, комбинаторный Random + 5 шоукейс-пресетов, упакованные `(y<<16)|x` LUT-ядра + SWAR-блюр без целочисленных делений, 512-pt FFT, 6 генераторов осцилляции, атомарный `AppSettings`, RU/EN `L10n`) | **Переносится без изменений** (`dotnet build src/Core/AlchemyCore.csproj`). У `AudioEngine` платформозависим только источник PCM-сэмплов (достаточно вызывать `PushStereoSamples(left, right, count)`). |
+| `src/Platform/Windows/` | `DCompPresenter` (D3D11 + HLSL + DirectComposition + автовосстановление при `DXGI_ERROR_DEVICE_REMOVED`), `DesktopWallpaperHost` (`Progman`/`WorkerW`) | **Заменяется** на `src/Platform/Linux/` или `src/Platform/macOS/`. |
 | `src/UI/` | WinForms `ControlPanelForm` + `AeroControls` + `TrayController` | Заменяется на Avalonia UI (.NET 8) / GTK4 / SwiftUI поверх единого контракта `IWallpaperController`. |
 
 ---
@@ -17,7 +17,7 @@ dotnet build src/Core/AlchemyCore.csproj -c Release
 dotnet run --project tests/AlchemyCore.SmokeTest/AlchemyCore.SmokeTest.csproj -c Release
 ```
 
-`ManagedAlchemyBackend` рендерит 32-битные top-down кадры `BGRA8` (`uint[]` или `IntPtr bgraPtr`, всегда непрозрачная альфа `0xFFRRGGBB`, `rowPitch = width * 4`) на CPU со скоростью **>400 FPS @ 960×540** и **>110 FPS @ 1920×1080** — никакого C++ / `aimp_alchemy.dll` больше не требуется!
+`ManagedAlchemyBackend.DrawToBgra(bgraPtr, width, height, ref data)` рендерит 32-битные top-down кадры `BGRA8` (`0xFFRRGGBB`, `rowPitch = width * 4`) на CPU со скоростью **>480 FPS @ 960×540** и **>190 FPS @ 1920×1080** (и >75 FPS при 1080p 20-тиковом морфинге ядер без `IDIV`) — никакого C++ / `aimp_alchemy.dll` больше не требуется!
 
 ---
 

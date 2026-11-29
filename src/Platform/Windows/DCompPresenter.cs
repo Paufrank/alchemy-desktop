@@ -417,6 +417,11 @@ float4 PSMain(VSOut i) : SV_Target
 
         public static bool TryCreate(out DCompPresenter presenter, out string info)
         {
+            return TryCreate(out presenter, out info, false);
+        }
+
+        public static bool TryCreate(out DCompPresenter presenter, out string info, bool disableShaders)
+        {
             presenter = null;
             DCompPresenter p = new DCompPresenter();
             try
@@ -510,7 +515,15 @@ float4 PSMain(VSOut i) : SV_Target
                 p._visualSetContent = GetSlot<VisualSetContentDelegate>(p._visual, 15);
 
                 string shaderErr;
-                p._shaderActive = p.InitHlslPipeline(out shaderErr);
+                if (disableShaders)
+                {
+                    p._shaderActive = false;
+                    shaderErr = "Disabled";
+                }
+                else
+                {
+                    p._shaderActive = p.InitHlslPipeline(out shaderErr);
+                }
                 p._shaderStatus = shaderErr;
 
                 info = string.Format("OK driver={0} fl=0x{1:X} hlsl={2}", drv, fl, p._shaderActive ? "OK" : ("FALLBACK(" + shaderErr + ")"));
@@ -530,6 +543,7 @@ float4 PSMain(VSOut i) : SV_Target
             IntPtr srcMem = IntPtr.Zero;
             IntPtr vsBlob = IntPtr.Zero;
             IntPtr psBlob = IntPtr.Zero;
+            bool ok = false;
             try
             {
                 byte[] srcBytes = Encoding.ASCII.GetBytes(HlslSource);
@@ -608,17 +622,18 @@ float4 PSMain(VSOut i) : SV_Target
                 _sampArr[1] = _sampLinear;
                 _cbArr[0] = _cb;
 
+                ok = true;
                 status = "OK";
                 return true;
             }
             catch (Exception ex)
             {
                 status = ex.GetType().Name + ":" + ex.Message;
-                ReleaseHlslObjects();
                 return false;
             }
             finally
             {
+                if (!ok) ReleaseHlslObjects();
                 SafeRelease(ref vsBlob);
                 SafeRelease(ref psBlob);
                 if (srcMem != IntPtr.Zero) Marshal.FreeHGlobal(srcMem);

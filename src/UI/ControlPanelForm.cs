@@ -123,7 +123,7 @@ namespace AlchemyWallpaper.UI
                 throw new ArgumentNullException("controller");
 
             _controller = controller;
-            _dpiScale = DetectDpiScale();
+            _dpiScale = DetectDpiScale(this);
             AppSettings initSettings = _controller.CurrentSettings;
             _lang = initSettings != null ? AppSettings.NormalizeLanguage(initSettings.Language) : AppSettings.DefaultLanguage();
 
@@ -137,8 +137,7 @@ namespace AlchemyWallpaper.UI
             }
             else
             {
-                Icon extracted = TryExtractExeIcon();
-                Icon = extracted != null ? extracted : TrayController.CreateAppIcon();
+                Icon = TrayController.CreateAppIcon();
                 _ownsIcon = true;
             }
 
@@ -218,16 +217,6 @@ namespace AlchemyWallpaper.UI
             }
 
             _tabDeck.Invalidate(true);
-        }
-
-        public void SelectTabForTest(int index)
-        {
-            SelectTab(index);
-        }
-
-        public void SetLanguage(string lang)
-        {
-            SetLanguage(lang, false);
         }
 
         public void SetLanguage(string lang, bool persist)
@@ -1527,38 +1516,34 @@ namespace AlchemyWallpaper.UI
             return (int)Math.Round(px * _dpiScale);
         }
 
-        private static float DetectDpiScale()
+        private static float DetectDpiScale(Control control)
         {
             try
             {
+                float scale;
                 using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
                 {
-                    float scale = g.DpiX / 96f;
-                    if (scale < 1.0f) scale = 1.0f;
-                    if (scale > 2.5f) scale = 2.5f;
-                    return scale;
+                    scale = g.DpiX / 96f;
                 }
+                if (scale < 1.0f) scale = 1.0f;
+                if (scale > 2.5f) scale = 2.5f;
+
+                // Clamp against working area so the entire 584x746 deck (incl. footer) always fits at 125-175% DPI
+                Rectangle wa = Screen.FromControl(control).WorkingArea;
+                if (wa.Width > 200 && wa.Height > 200)
+                {
+                    float maxScaleH = (wa.Height - 24f) / 746f;
+                    float maxScaleW = (wa.Width - 24f) / 584f;
+                    float maxFit = Math.Min(maxScaleH, maxScaleW);
+                    if (scale > maxFit) scale = maxFit;
+                }
+                if (scale < 0.75f) scale = 0.75f;
+                return scale;
             }
             catch
             {
                 return 1.0f;
             }
-        }
-
-        private static Icon TryExtractExeIcon()
-        {
-            try
-            {
-                string exe = Application.ExecutablePath;
-                if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
-                {
-                    return Icon.ExtractAssociatedIcon(exe);
-                }
-            }
-            catch
-            {
-            }
-            return null;
         }
 
         protected override void Dispose(bool disposing)

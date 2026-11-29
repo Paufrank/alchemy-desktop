@@ -46,6 +46,7 @@ namespace AlchemyWallpaper.UI
     {
         private readonly IWallpaperController _controller;
         private readonly Icon _appIcon;
+        private readonly bool _ownsIcon;
         private readonly ContextMenuStrip _menu;
         private readonly NotifyIcon _tray;
 
@@ -60,21 +61,47 @@ namespace AlchemyWallpaper.UI
         private ControlPanelForm _settingsForm;
         private bool _disposed;
 
+        private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+        private static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
+        private const uint SWP_NOSIZE = 0x0001;
+        private const uint SWP_NOMOVE = 0x0002;
+        private const uint SWP_SHOWWINDOW = 0x0040;
+
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool DestroyIcon(IntPtr hIcon);
 
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+
         public TrayController(IWallpaperController controller)
-            : this(controller, false)
+            : this(controller, false, null)
         {
         }
 
         public TrayController(IWallpaperController controller, bool openSettingsOnStart)
+            : this(controller, openSettingsOnStart, null)
+        {
+        }
+
+        public TrayController(IWallpaperController controller, bool openSettingsOnStart, Icon appIcon)
         {
             if (controller == null)
                 throw new ArgumentNullException("controller");
 
             _controller = controller;
-            _appIcon = CreateAppIcon();
+            if (appIcon != null)
+            {
+                _appIcon = appIcon;
+                _ownsIcon = false;
+            }
+            else
+            {
+                _appIcon = CreateAppIcon();
+                _ownsIcon = true;
+            }
 
             _openItem = new ToolStripMenuItem();
             _pauseItem = new ToolStripMenuItem();
@@ -101,6 +128,11 @@ namespace AlchemyWallpaper.UI
         public ControlPanelForm SettingsForm
         {
             get { return _settingsForm; }
+        }
+
+        public Icon AppIcon
+        {
+            get { return _appIcon; }
         }
 
         private string CurrentLanguage()
@@ -136,11 +168,16 @@ namespace AlchemyWallpaper.UI
                 _settingsForm.WindowState = FormWindowState.Normal;
             }
 
-            bool wasTopMost = _settingsForm.TopMost;
-            _settingsForm.TopMost = true;
+            // Flicker-free Win32 bring-to-front without Form.TopMost RecreateHandle()
+            IntPtr hwnd = _settingsForm.Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                SetForegroundWindow(hwnd);
+            }
             _settingsForm.BringToFront();
             _settingsForm.Activate();
-            _settingsForm.TopMost = wasTopMost;
         }
 
         /// <summary>
@@ -183,14 +220,6 @@ namespace AlchemyWallpaper.UI
             catch
             {
             }
-        }
-
-        /// <summary>
-        /// Alias for RefreshLanguage() to keep controller/host integrations flexible.
-        /// </summary>
-        public void RefreshLocalization()
-        {
-            RefreshLanguage();
         }
 
         /// <summary>
@@ -408,7 +437,7 @@ namespace AlchemyWallpaper.UI
 
             try
             {
-                if (_appIcon != null)
+                if (_ownsIcon && _appIcon != null)
                 {
                     _appIcon.Dispose();
                 }

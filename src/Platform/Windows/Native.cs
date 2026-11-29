@@ -1,7 +1,9 @@
 using System;
+using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Windows.Forms;
 
 namespace AlchemyWallpaper.Platform.Windows
 {
@@ -16,7 +18,6 @@ namespace AlchemyWallpaper.Platform.Windows
         public const uint WS_POPUP = 0x80000000;
 
         public const uint WS_EX_TOOLWINDOW = 0x00000080;
-        public const uint WS_EX_TRANSPARENT = 0x00000020;
         public const uint WS_EX_LAYERED = 0x00080000;
         public const uint WS_EX_NOACTIVATE = 0x08000000;
         public const uint WS_EX_NOREDIRECTIONBITMAP = 0x00200000;
@@ -37,9 +38,12 @@ namespace AlchemyWallpaper.Platform.Windows
         public const uint RDW_UPDATENOW = 0x0100;
 
         public const int SRCCOPY = 0x00CC0020;
+        public const int BLACKNESS = 0x00000042;
         public const int HALFTONE = 4;
         public const int WM_DISPLAYCHANGE = 0x007E;
         public const int ENUM_CURRENT_SETTINGS = -1;
+
+        private const long MaxLogBytes = 256 * 1024;
 
         [StructLayout(LayoutKind.Sequential)]
         public struct RECT
@@ -136,9 +140,6 @@ namespace AlchemyWallpaper.Platform.Windows
         [DllImport("user32.dll")]
         public static extern bool InvalidateRect(IntPtr hWnd, IntPtr lpRect, bool bErase);
 
-        [DllImport("user32.dll")]
-        public static extern bool UpdateWindow(IntPtr hWnd);
-
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
 
@@ -206,6 +207,9 @@ namespace AlchemyWallpaper.Platform.Windows
         public static extern bool StretchBlt(IntPtr hdcDest, int xDest, int yDest, int wDest, int hDest, IntPtr hdcSrc, int xSrc, int ySrc, int wSrc, int hSrc, int rop);
 
         [DllImport("gdi32.dll")]
+        public static extern bool PatBlt(IntPtr hdc, int nXLeft, int nYLeft, int nWidth, int nHeight, int dwRop);
+
+        [DllImport("gdi32.dll")]
         public static extern int SetStretchBltMode(IntPtr hdc, int mode);
 
         [DllImport("gdi32.dll")]
@@ -255,6 +259,18 @@ namespace AlchemyWallpaper.Platform.Windows
 
         private static readonly object LogLock = new object();
 
+        public static Icon TryExtractExeIcon()
+        {
+            try
+            {
+                return Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         public static int GetMonitorRefreshHz()
         {
             try
@@ -280,10 +296,24 @@ namespace AlchemyWallpaper.Platform.Windows
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "AlchemyWallpaper");
                 Directory.CreateDirectory(dir);
+                string logPath = Path.Combine(dir, "debug.log");
                 string line = DateTime.Now.ToString("HH:mm:ss.fff") + " " + msg + Environment.NewLine;
                 lock (LogLock)
                 {
-                    File.AppendAllText(Path.Combine(dir, "debug.log"), line, Encoding.UTF8);
+                    try
+                    {
+                        FileInfo fi = new FileInfo(logPath);
+                        if (fi.Exists && fi.Length > MaxLogBytes)
+                        {
+                            string oldPath = logPath + ".old";
+                            if (File.Exists(oldPath)) File.Delete(oldPath);
+                            File.Move(logPath, oldPath);
+                        }
+                    }
+                    catch
+                    {
+                    }
+                    File.AppendAllText(logPath, line, Encoding.UTF8);
                 }
             }
             catch

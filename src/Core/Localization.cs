@@ -59,11 +59,6 @@ namespace AlchemyWallpaper.Core
             }
         }
 
-        public static string PacingName(string lang, FramePacingMode mode)
-        {
-            return PacingName(lang, mode, 0);
-        }
-
         public static string PacingName(string lang, FramePacingMode mode, int monitorHz)
         {
             switch (mode)
@@ -141,8 +136,6 @@ namespace AlchemyWallpaper.Core
             d.Add("tab.system", "Система");
 
             // Transport & Actions
-            d.Add("btn.play", "Продолжить");
-            d.Add("btn.pause", "Пауза");
             d.Add("btn.play_pause_tip", "Пауза / Продолжить анимацию обоев");
             d.Add("btn.next_effect", "Эффект");
             d.Add("btn.next_effect_tip", "Сменить эффект (новый пресет Alchemy)");
@@ -161,7 +154,6 @@ namespace AlchemyWallpaper.Core
             d.Add("status.paused", "Пауза");
             d.Add("status.wallpaper_active", "Обои активны");
             d.Add("status.preview_mode", "Предпросмотр");
-            d.Add("status.detached", "Не закреплены");
             d.Add("status.hz_suffix", "Гц");
             d.Add("status.renderer_dcomp", "D3D11 + DComp");
             d.Add("status.renderer_gdi", "GDI");
@@ -263,8 +255,6 @@ namespace AlchemyWallpaper.Core
             d.Add("tab.system", "System & About");
 
             // Transport & Actions
-            d.Add("btn.play", "Resume");
-            d.Add("btn.pause", "Pause");
             d.Add("btn.play_pause_tip", "Pause / Resume wallpaper animation");
             d.Add("btn.next_effect", "Next Effect");
             d.Add("btn.next_effect_tip", "Switch to a new random Alchemy preset");
@@ -283,7 +273,6 @@ namespace AlchemyWallpaper.Core
             d.Add("status.paused", "Paused");
             d.Add("status.wallpaper_active", "Wallpaper Active");
             d.Add("status.preview_mode", "Preview Mode");
-            d.Add("status.detached", "Detached");
             d.Add("status.hz_suffix", "Hz");
             d.Add("status.renderer_dcomp", "D3D11 + DComp");
             d.Add("status.renderer_gdi", "GDI");

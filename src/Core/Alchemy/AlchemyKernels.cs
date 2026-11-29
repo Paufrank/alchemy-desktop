@@ -116,7 +116,7 @@ namespace AlchemyWallpaper.Core.Alchemy
 
             // ShiftOScope parameters
             int rmRoll = rng.Next(100);
-            if (rmRoll < 38) p.ReflectionMode = 0;       // 4-Quadrant mirror (iconic)
+            if (rmRoll < 38) p.ReflectionMode = 0;       // 4-Quadrant mirror
             else if (rmRoll < 65) p.ReflectionMode = 1;  // 4-Triangle diagonal kaleidoscope
             else if (rmRoll < 86) p.ReflectionMode = 2;  // Circular disk mirror
             else if (rmRoll < 95) p.ReflectionMode = 3;  // Center circle + tiled mosaic
@@ -150,17 +150,73 @@ namespace AlchemyWallpaper.Core.Alchemy
         }
     }
 
-    // Authentic WMP Alchemy Shift engine: exact cached LUT gather + smooth morphing + 5-tap SWAR (3*m + c) >> 2 blur.
+    // Authentic WMP Alchemy Shift engine: hoisted LUT builder, zero-IDIV packed-XY morphing,
+    // and exact 5-tap SWAR (3*m + c) >> 2 blur.
     public sealed class AlchemyWarpKernel
     {
         private const int MorphTicks = 20;
 
+        // Per-LUT hoisted invariants so BuildLut never recomputes Sqrt/Round/constants per pixel
+        private struct PrecomputedWarp
+        {
+            public int W;
+            public int H;
+            public float HalfW;
+            public float HalfH;
+            public double InvW;
+            public double InvH;
+
+            // CombShear
+            public int CombBand;
+            public int CombSpeed;
+            public int CombPeriod;
+
+            // LinearShift
+            public int LinSx;
+            public int LinSy;
+            public float LinFx;
+            public float LinFy;
+            public double LinSinScaleY;
+            public double LinSinScaleX;
+            public double LinSinAmpX;
+            public double LinSinAmpY;
+
+            // StretchShift (primary)
+            public float StretchCx;
+            public float StretchCy;
+            public float StretchInvMaxR;
+            public float StretchAmp;
+
+            // ShiftOScope
+            public int ScopeMx;
+            public int ScopeMy;
+            public float ScopeDiskR;
+            public float ScopeCenterR;
+            public int ScopeTileW;
+            public int ScopeTileH;
+            public float ScopeInvTileW;
+            public float ScopeInvTileH;
+            public int ScopeCheckerG;
+            public float ScopeCenterInvMaxR;
+            public float ScopeSubAmp;
+
+            // Chained kernel
+            public int ChainBand;
+            public int ChainSpeed;
+            public int ChainPeriod;
+            public int ChainSx;
+            public int ChainSy;
+            public float ChainAmp;
+        }
+
         private int _width;
         private int _height;
         private WarpKernelParams _params;
-        private int[] _lut;
-        private int[] _prevLut;
-        private int[] _morphLut;
+        private int[] _lut;        // Linear gather indices (sy * w + sx)
+        private int[] _lutXY;      // Packed coordinates ((sy << 16) | sx) for zero-IDIV morphing
+        private int[] _prevLutXY;  // Packed morph source coordinates
+        private int[] _morphLutXY; // Packed current morphed coordinates
+        private int[] _morphLut;   // Linear gather indices during active morph
         private uint[] _temp;
         private int _morphStep;
         private bool _morphActive;
@@ -174,17 +230,8 @@ namespace AlchemyWallpaper.Core.Alchemy
             if (height < 16) height = 16;
             if (_lut != null && _width == width && _height == height) return;
 
-            _width = width;
-            _height = height;
-            int count = width * height;
-            _lut = new int[count];
-            _prevLut = new int[count];
-            _morphLut = new int[count];
-            _temp = new uint[count];
-            _morphActive = false;
-            _morphStep = 0;
-
-            BuildLut(_lut, _params);
+            AllocateBuffers(width, height);
+            BuildLut(_lut, _lutXY, _params);
         }
 
         public void SetKernel(int width, int height, WarpKernelParams nextParams, bool smoothMorph)
@@ -195,41 +242,113 @@ namespace AlchemyWallpaper.Core.Alchemy
             bool resized = (_lut == null || _width != width || _height != height);
             if (resized)
             {
-                _width = width;
-                _height = height;
-                int count = width * height;
-                _lut = new int[count];
-                _prevLut = new int[count];
-                _morphLut = new int[count];
-                _temp = new uint[count];
+                AllocateBuffers(width, height);
                 smoothMorph = false;
             }
 
             if (smoothMorph)
             {
-                // Preserve current active warp as morph starting point
-                int[] srcCurrent = _morphActive ? _morphLut : _lut;
-                Array.Copy(srcCurrent, _prevLut, _width * _height);
+                int[] srcXY = _morphActive ? _morphLutXY : _lutXY;
+                Array.Copy(srcXY, _prevLutXY, _width * _height);
                 _params = nextParams;
-                BuildLut(_lut, _params);
+                BuildLut(_lut, _lutXY, _params);
                 _morphStep = 0;
                 _morphActive = true;
             }
             else
             {
                 _params = nextParams;
-                BuildLut(_lut, _params);
+                BuildLut(_lut, _lutXY, _params);
                 _morphActive = false;
                 _morphStep = 0;
             }
         }
 
-        private void BuildLut(int[] targetLut, WarpKernelParams p)
+        private void AllocateBuffers(int width, int height)
+        {
+            _width = width;
+            _height = height;
+            int count = width * height;
+            _lut = new int[count];
+            _lutXY = new int[count];
+            _prevLutXY = new int[count];
+            _morphLutXY = new int[count];
+            _morphLut = new int[count];
+            _temp = new uint[count];
+            _morphActive = false;
+            _morphStep = 0;
+        }
+
+        private static PrecomputedWarp Precompute(WarpKernelParams p, int w, int h)
+        {
+            PrecomputedWarp c = new PrecomputedWarp();
+            c.W = w;
+            c.H = h;
+            c.HalfW = w * 0.5f;
+            c.HalfH = h * 0.5f;
+            c.InvW = 1.0 / w;
+            c.InvH = 1.0 / h;
+
+            float resScale = Math.Max(0.65f, Math.Min(3.0f, h / 540.0f));
+
+            // CombShear invariants
+            c.CombBand = Math.Max(6, (int)Math.Round(p.Band * resScale));
+            c.CombSpeed = Math.Max(1, (int)Math.Round(p.Speed * resScale));
+            c.CombPeriod = c.CombBand * 2;
+
+            // LinearShift invariants
+            c.LinSx = (int)Math.Round(p.XShift * resScale);
+            c.LinSy = (int)Math.Round(p.YShift * resScale);
+            c.LinFx = 1.0f + p.FallPctX;
+            c.LinFy = 1.0f + p.FallPctY;
+            c.LinSinScaleY = (p.LinearSinLoops * Math.PI) / h;
+            c.LinSinScaleX = (p.LinearSinLoops * Math.PI) / w;
+            c.LinSinAmpX = 3.0 * c.LinSy;
+            c.LinSinAmpY = 3.0 * c.LinSx;
+
+            // StretchShift invariants (hoists 4x Math.Sqrt out of the pixel loop!)
+            c.StretchCx = w * p.PolePctX;
+            c.StretchCy = h * p.PolePctY;
+            float d0 = (float)Math.Sqrt(c.StretchCx * c.StretchCx + c.StretchCy * c.StretchCy);
+            float d1 = (float)Math.Sqrt((w - c.StretchCx) * (w - c.StretchCx) + c.StretchCy * c.StretchCy);
+            float d2 = (float)Math.Sqrt(c.StretchCx * c.StretchCx + (h - c.StretchCy) * (h - c.StretchCy));
+            float d3 = (float)Math.Sqrt((w - c.StretchCx) * (w - c.StretchCx) + (h - c.StretchCy) * (h - c.StretchCy));
+            float maxR = Math.Max(Math.Max(d0, d1), Math.Max(d2, d3));
+            c.StretchInvMaxR = 1.0f / Math.Max(1.0f, maxR);
+            c.StretchAmp = h * p.MovePct;
+
+            // ShiftOScope invariants
+            c.ScopeMx = w >> 1;
+            c.ScopeMy = h >> 1;
+            float halfDiag = (float)Math.Sqrt((float)c.ScopeMx * c.ScopeMx + (float)c.ScopeMy * c.ScopeMy);
+            c.ScopeDiskR = halfDiag * 0.56f;
+            c.ScopeCenterR = Math.Min(c.ScopeMx, c.ScopeMy) * 0.58f;
+            int tileN = Math.Max(4, p.TileCount);
+            c.ScopeTileW = Math.Max(16, w / tileN);
+            c.ScopeTileH = Math.Max(16, h / tileN);
+            c.ScopeInvTileW = 1.0f / c.ScopeTileW;
+            c.ScopeInvTileH = 1.0f / c.ScopeTileH;
+            c.ScopeCheckerG = Math.Max(12, (int)Math.Round(p.CheckerGrid * resScale));
+            c.ScopeCenterInvMaxR = 1.0f / Math.Max(1.0f, halfDiag);
+            c.ScopeSubAmp = h * (p.MovePct * 0.85f);
+
+            // Chained kernel invariants
+            c.ChainBand = Math.Max(6, (int)Math.Round(p.ChainBand * resScale));
+            c.ChainSpeed = Math.Max(1, (int)Math.Round(p.ChainSpeed * resScale));
+            c.ChainPeriod = c.ChainBand * 2;
+            c.ChainSx = (int)Math.Round(p.ChainXShift * resScale);
+            c.ChainSy = (int)Math.Round(p.ChainYShift * resScale);
+            c.ChainAmp = h * p.ChainMovePct;
+
+            return c;
+        }
+
+        private void BuildLut(int[] targetLut, int[] targetXY, WarpKernelParams p)
         {
             int w = _width;
             int h = _height;
             int maxIdx = w * h - 1;
-            float resScale = Math.Max(0.65f, Math.Min(3.0f, h / 540.0f));
+            PrecomputedWarp c = Precompute(p, w, h);
 
             for (int y = 0; y < h; y++)
             {
@@ -238,7 +357,7 @@ namespace AlchemyWallpaper.Core.Alchemy
                 {
                     int sx = x;
                     int sy = y;
-                    bool identityFallback = EvaluateKernel(p, w, h, resScale, ref sx, ref sy);
+                    bool identityFallback = EvaluateKernel(ref p, ref c, ref sx, ref sy);
 
                     if (p.ChainEnabled && p.Kind != AlchemyKernelKind.ShiftOScope)
                     {
@@ -246,8 +365,7 @@ namespace AlchemyWallpaper.Core.Alchemy
                         int cy = sy;
                         if (cx < 0) cx = 0; else if (cx >= w) cx = w - 1;
                         if (cy < 0) cy = 0; else if (cy >= h) cy = h - 1;
-                        EvaluateChainKernel(p, w, h, resScale, ref cx, ref cy);
-                        // Authentic WMP kernel chaining: average chained coordinate with identity
+                        EvaluateChainKernel(ref p, ref c, ref cx, ref cy);
                         sx = (cx + x) >> 1;
                         sy = (cy + y) >> 1;
                     }
@@ -261,7 +379,6 @@ namespace AlchemyWallpaper.Core.Alchemy
                         }
                         else
                         {
-                            // Sample (0, 0) black border so drifting trails pull in pure black cleanly
                             sx = 0;
                             sy = 0;
                         }
@@ -271,65 +388,59 @@ namespace AlchemyWallpaper.Core.Alchemy
                     if (idx < 0) idx = 0;
                     else if (idx > maxIdx) idx = maxIdx;
                     targetLut[rowOff + x] = idx;
+                    targetXY[rowOff + x] = (sy << 16) | sx;
                 }
             }
         }
 
-        // Returns true if out-of-bounds should fall back to identity (CombShear), false for black border (0,0).
-        private static bool EvaluateKernel(WarpKernelParams p, int w, int h, float resScale, ref int x, ref int y)
+        private static bool EvaluateKernel(ref WarpKernelParams p, ref PrecomputedWarp c, ref int x, ref int y)
         {
             switch (p.Kind)
             {
                 case AlchemyKernelKind.CombShear:
-                    EvalCombShear(p.Band, p.Speed, p.Vertical, w, resScale, ref x, ref y);
+                    EvalCombShear(c.CombBand, c.CombSpeed, c.CombPeriod, p.Vertical, c.W, ref x, ref y);
                     return true;
                 case AlchemyKernelKind.LinearShift:
-                    EvalLinearShift(p, w, h, resScale, ref x, ref y);
+                    EvalLinearShift(ref p, ref c, ref x, ref y);
                     return false;
                 case AlchemyKernelKind.StretchShift:
-                    EvalStretchShift(p.PolePctX, p.PolePctY, p.MovePct, p.Rotation, p.StretchSinShake, p.StretchSinLoops, w, h, ref x, ref y);
+                    EvalStretchShift(c.StretchCx, c.StretchCy, c.StretchInvMaxR, c.StretchAmp, p.Rotation, p.StretchSinShake, p.StretchSinLoops, ref x, ref y);
                     return false;
                 case AlchemyKernelKind.ShiftOScope:
                 default:
-                    EvalShiftOScope(p, w, h, resScale, ref x, ref y);
+                    EvalShiftOScope(ref p, ref c, ref x, ref y);
                     return false;
             }
         }
 
-        private static void EvaluateChainKernel(WarpKernelParams p, int w, int h, float resScale, ref int x, ref int y)
+        private static void EvaluateChainKernel(ref WarpKernelParams p, ref PrecomputedWarp c, ref int x, ref int y)
         {
             switch (p.ChainKind)
             {
                 case AlchemyKernelKind.CombShear:
-                    EvalCombShear(p.ChainBand, p.ChainSpeed, p.ChainVertical, w, resScale, ref x, ref y);
+                    EvalCombShear(c.ChainBand, c.ChainSpeed, c.ChainPeriod, p.ChainVertical, c.W, ref x, ref y);
                     break;
                 case AlchemyKernelKind.LinearShift:
-                    x += (int)Math.Round(p.ChainXShift * resScale);
-                    y += (int)Math.Round(p.ChainYShift * resScale);
+                    x += c.ChainSx;
+                    y += c.ChainSy;
                     break;
                 case AlchemyKernelKind.StretchShift:
-                    EvalStretchShift(0.5f, 0.5f, p.ChainMovePct, p.ChainRotation, false, 1, w, h, ref x, ref y);
+                    EvalStretchShift(c.HalfW, c.HalfH, c.ScopeCenterInvMaxR, c.ChainAmp, p.ChainRotation, false, 1, ref x, ref y);
                     break;
             }
         }
 
-        // Authentic WMP CombShear (kernels.ts:52-79): pure vertical or horizontal silky ribbons — NO checkerboard!
-        private static void EvalCombShear(int bandBase, int speedBase, bool vertical, int w, float resScale, ref int x, ref int y)
+        private static void EvalCombShear(int b, int s, int period, bool vertical, int w, ref int x, ref int y)
         {
-            int b = Math.Max(6, (int)Math.Round(bandBase * resScale));
-            int s = Math.Max(1, (int)Math.Round(speedBase * resScale));
-            int p = b * 2;
-            int rx = x % p;
-            int ry = y % p;
+            int rx = x % period;
+            int ry = y % period;
 
             if (vertical)
             {
-                // Pure vertical alternating shear bands — never touch x!
                 y = (rx <= b) ? (y - s) : (y + s);
             }
             else
             {
-                // Authentic horizontal CombShear with diagonal corner drains
                 if (ry > b)
                 {
                     if ((w - x) >= b || rx <= (ry - b)) x += s;
@@ -343,70 +454,50 @@ namespace AlchemyWallpaper.Core.Alchemy
             }
         }
 
-        // Authentic WMP LinearShift (kernels.ts:82-168): drift / 8-dir falloff + optional sinusoidal heat-wave.
-        private static void EvalLinearShift(WarpKernelParams p, int w, int h, float resScale, ref int x, ref int y)
+        private static void EvalLinearShift(ref WarpKernelParams p, ref PrecomputedWarp c, ref int x, ref int y)
         {
-            int sx = (int)Math.Round(p.XShift * resScale);
-            int sy = (int)Math.Round(p.YShift * resScale);
-
             if (!p.Falloff)
             {
-                x += sx;
-                y += sy;
+                x += c.LinSx;
+                y += c.LinSy;
             }
             else
             {
-                float fx = 1.0f + p.FallPctX;
-                float fy = 1.0f + p.FallPctY;
                 int nx = x;
                 int ny = y;
                 switch (p.FallDir & 7)
                 {
-                    case 0: nx = (int)(x * fx); ny = (int)(y * fy); break;
-                    case 1: nx = w - (int)((w - x) * fx); ny = (int)(y * fy); break;
-                    case 2: nx = (int)(x * fx); ny = h - (int)((h - y) * fy); break;
-                    case 3: nx = w - (int)((w - x) * fx); ny = h - (int)((h - y) * fy); break;
-                    case 4: nx = (int)((x - w * 0.5f) * fx + w * 0.5f); ny = y + sy; break;
-                    case 5: nx = x + sx; ny = (int)((y - h * 0.5f) * fy + h * 0.5f); break;
-                    case 6: nx = (int)((x - w * 0.5f) * fx + w * 0.5f); ny = (int)((y - h * 0.5f) * fy + h * 0.5f); break;
-                    default: nx = (int)((x - w * 0.5f) / fx + w * 0.5f); ny = (int)((y - h * 0.5f) / fy + h * 0.5f); break;
+                    case 0: nx = (int)(x * c.LinFx); ny = (int)(y * c.LinFy); break;
+                    case 1: nx = c.W - (int)((c.W - x) * c.LinFx); ny = (int)(y * c.LinFy); break;
+                    case 2: nx = (int)(x * c.LinFx); ny = c.H - (int)((c.H - y) * c.LinFy); break;
+                    case 3: nx = c.W - (int)((c.W - x) * c.LinFx); ny = c.H - (int)((c.H - y) * c.LinFy); break;
+                    case 4: nx = (int)((x - c.HalfW) * c.LinFx + c.HalfW); ny = y + c.LinSy; break;
+                    case 5: nx = x + c.LinSx; ny = (int)((y - c.HalfH) * c.LinFy + c.HalfH); break;
+                    case 6: nx = (int)((x - c.HalfW) * c.LinFx + c.HalfW); ny = (int)((y - c.HalfH) * c.LinFy + c.HalfH); break;
+                    default: nx = (int)((x - c.HalfW) / c.LinFx + c.HalfW); ny = (int)((y - c.HalfH) / c.LinFy + c.HalfH); break;
                 }
                 x = nx;
                 y = ny;
             }
 
-            if (p.LinearSinShake == 1 && sy != 0)
+            if (p.LinearSinShake == 1 && c.LinSy != 0)
             {
-                x += (int)Math.Round(Math.Sin((y / (double)h) * p.LinearSinLoops * Math.PI) * (3.0 * sy));
+                x += (int)Math.Round(Math.Sin(y * c.LinSinScaleY) * c.LinSinAmpX);
             }
-            else if (p.LinearSinShake == 2 && sx != 0)
+            else if (p.LinearSinShake == 2 && c.LinSx != 0)
             {
-                y += (int)Math.Round(Math.Sin((x / (double)w) * p.LinearSinLoops * Math.PI) * (3.0 * sx));
+                y += (int)Math.Round(Math.Sin(x * c.LinSinScaleX) * c.LinSinAmpY);
             }
         }
 
-        // Authentic WMP StretchShift (kernels.ts:171-260): PURE cubic rSrc = r - amp * t^3 (lush central bloom!).
-        private static void EvalStretchShift(float polePctX, float polePctY, float movePct, float rotation, bool sinShake, int sinLoops, int w, int h, ref int x, ref int y)
+        private static void EvalStretchShift(float cx, float cy, float invMaxR, float amp, float rotation, bool sinShake, int sinLoops, ref int x, ref int y)
         {
-            float cx = w * polePctX;
-            float cy = h * polePctY;
-
-            // Max distance from pole to the 4 corners
-            float d0 = (float)Math.Sqrt(cx * cx + cy * cy);
-            float d1 = (float)Math.Sqrt((w - cx) * (w - cx) + cy * cy);
-            float d2 = (float)Math.Sqrt(cx * cx + (h - cy) * (h - cy));
-            float d3 = (float)Math.Sqrt((w - cx) * (w - cx) + (h - cy) * (h - cy));
-            float maxR = Math.Max(Math.Max(d0, d1), Math.Max(d2, d3));
-            if (maxR < 1f) maxR = 1f;
-
             float dx = x - cx;
             float dy = y - cy;
             float r = (float)Math.Sqrt(dx * dx + dy * dy);
             if (r < 0.001f) return;
 
-            float t = r / maxR;
-            float amp = h * movePct;
-            // Pure cubic pull: zero shift at center so glowing light blooms softly outward!
+            float t = r * invMaxR;
             float rSrc = r - amp * t * t * t;
             if (rSrc < 0f) rSrc = 0f;
 
@@ -417,62 +508,53 @@ namespace AlchemyWallpaper.Core.Alchemy
             y = (int)Math.Round(Math.Sin(aSrc) * rSrc + cy);
         }
 
-        // Authentic WMP ShiftOScope (kernels.ts:263-449): 5 true kaleidoscope mirror modes wrapping sub-warps!
-        private static void EvalShiftOScope(WarpKernelParams p, int w, int h, float resScale, ref int x, ref int y)
+        private static void EvalShiftOScope(ref WarpKernelParams p, ref PrecomputedWarp c, ref int x, ref int y)
         {
-            int mx = w >> 1;
-            int my = h >> 1;
+            int mx = c.ScopeMx;
+            int my = c.ScopeMy;
 
             switch (p.ReflectionMode)
             {
-                case 0: // 4-Quadrant Mirror (iconic ref_v2_authentic_dll.png look!)
+                case 0: // 4-Quadrant Mirror
                 {
                     bool inLeft = (x <= mx);
-                    if (!inLeft) x = w - 1 - x;
+                    if (!inLeft) x = c.W - 1 - x;
                     if (y > my)
-                    {
-                        y = h - 1 - y;
-                    }
+                        y = c.H - 1 - y;
                     else if (inLeft)
-                    {
-                        EvalScopeSubWarp(p, w, h, resScale, ref x, ref y);
-                    }
+                        EvalScopeSubWarp(ref p, ref c, ref x, ref y);
                     break;
                 }
                 case 1: // 4-Triangle Diagonal Kaleidoscope
                 {
-                    long wy = (long)w * y;
-                    long hx = (long)h * x;
-                    long hInvX = (long)h * (w - x);
+                    long wy = (long)c.W * y;
+                    long hx = (long)c.H * x;
+                    long hInvX = (long)c.H * (c.W - x);
                     bool aboveMain = wy < hx;
                     bool aboveAnti = wy < hInvX;
 
                     if (aboveMain && aboveAnti)
                     {
-                        // Top triangle -> mirror into left triangle via aspect-scaled transpose
-                        int tx = (int)((long)y * w / Math.Max(1, h));
-                        int ty = (int)((long)x * h / Math.Max(1, w));
+                        int tx = (int)(y * c.W * c.InvH);
+                        int ty = (int)(x * c.H * c.InvW);
                         x = tx;
                         y = ty;
                     }
                     else if (!aboveMain && !aboveAnti)
                     {
-                        // Bottom triangle -> mirror vertically into top then left
-                        int my2 = h - 1 - y;
-                        int tx = (int)((long)my2 * w / Math.Max(1, h));
-                        int ty = (int)((long)x * h / Math.Max(1, w));
+                        int my2 = c.H - 1 - y;
+                        int tx = (int)(my2 * c.W * c.InvH);
+                        int ty = (int)(x * c.H * c.InvW);
                         x = tx;
                         y = ty;
                     }
                     else if (aboveMain && !aboveAnti)
                     {
-                        // Right triangle -> mirror horizontally into left triangle
-                        x = w - 1 - x;
+                        x = c.W - 1 - x;
                     }
                     else
                     {
-                        // Left triangle -> run sub-warp!
-                        EvalScopeSubWarp(p, w, h, resScale, ref x, ref y);
+                        EvalScopeSubWarp(ref p, ref c, ref x, ref y);
                     }
                     break;
                 }
@@ -481,11 +563,9 @@ namespace AlchemyWallpaper.Core.Alchemy
                     float dx = x - mx;
                     float dy = y - my;
                     float r = (float)Math.Sqrt(dx * dx + dy * dy);
-                    float diskR = (float)Math.Sqrt(mx * mx + my * my) * 0.56f;
-                    if (r >= diskR && r > 0.001f)
+                    if (r >= c.ScopeDiskR && r > 0.001f)
                     {
-                        // Radial mirror reflection outside the disk
-                        float rSrc = 2f * diskR - r;
+                        float rSrc = 2f * c.ScopeDiskR - r;
                         if (rSrc < 0f) rSrc = -rSrc;
                         float scale = rSrc / r;
                         x = (int)Math.Round(mx + dx * scale);
@@ -493,11 +573,10 @@ namespace AlchemyWallpaper.Core.Alchemy
                     }
                     else
                     {
-                        // Inside disk: 4-quadrant mirror + sub-warp
                         bool inLeft = (x <= mx);
-                        if (!inLeft) x = w - 1 - x;
-                        if (y > my) y = h - 1 - y;
-                        else if (inLeft) EvalScopeSubWarp(p, w, h, resScale, ref x, ref y);
+                        if (!inLeft) x = c.W - 1 - x;
+                        if (y > my) y = c.H - 1 - y;
+                        else if (inLeft) EvalScopeSubWarp(ref p, ref c, ref x, ref y);
                     }
                     break;
                 }
@@ -506,65 +585,58 @@ namespace AlchemyWallpaper.Core.Alchemy
                     float dx = x - mx;
                     float dy = y - my;
                     float r = (float)Math.Sqrt(dx * dx + dy * dy);
-                    float centerR = Math.Min(mx, my) * 0.58f;
-                    if (r <= centerR)
+                    if (r <= c.ScopeCenterR)
                     {
-                        EvalScopeSubWarp(p, w, h, resScale, ref x, ref y);
+                        EvalScopeSubWarp(ref p, ref c, ref x, ref y);
                     }
                     else
                     {
-                        int n = Math.Max(4, p.TileCount);
-                        int tileW = Math.Max(16, w / n);
-                        int tileH = Math.Max(16, h / n);
-                        float u = (x % tileW) / (float)tileW;
-                        float v = (y % tileH) / (float)tileH;
-                        x = (int)(mx - centerR + u * (2f * centerR));
-                        y = (int)(my - centerR + v * (2f * centerR));
+                        float u = (x % c.ScopeTileW) * c.ScopeInvTileW;
+                        float v = (y % c.ScopeTileH) * c.ScopeInvTileH;
+                        x = (int)(mx - c.ScopeCenterR + u * (2f * c.ScopeCenterR));
+                        y = (int)(my - c.ScopeCenterR + v * (2f * c.ScopeCenterR));
                     }
                     break;
                 }
                 default: // Mode 4: Checkerboard Subwarp
                 {
-                    int g = Math.Max(12, (int)Math.Round(p.CheckerGrid * resScale));
-                    if ((((x / g) & 1) == 0) && (((y / g) & 1) == 0))
+                    if ((((x / c.ScopeCheckerG) & 1) == 0) && (((y / c.ScopeCheckerG) & 1) == 0))
                     {
-                        EvalScopeSubWarp(p, w, h, resScale, ref x, ref y);
+                        EvalScopeSubWarp(ref p, ref c, ref x, ref y);
                     }
                     break;
                 }
             }
         }
 
-        private static void EvalScopeSubWarp(WarpKernelParams p, int w, int h, float resScale, ref int x, ref int y)
+        private static void EvalScopeSubWarp(ref WarpKernelParams p, ref PrecomputedWarp c, ref int x, ref int y)
         {
             switch (p.SubWarpMode & 3)
             {
                 case 0: // Pure Spin around center
                 {
-                    float cx = w * 0.5f;
-                    float cy = h * 0.5f;
-                    float dx = x - cx;
-                    float dy = y - cy;
+                    float dx = x - c.HalfW;
+                    float dy = y - c.HalfH;
                     float r = (float)Math.Sqrt(dx * dx + dy * dy);
                     float a = (float)Math.Atan2(dy, dx) + p.SpinFactor;
                     float rSrc = r * 0.992f;
-                    x = (int)Math.Round(cx + Math.Cos(a) * rSrc);
-                    y = (int)Math.Round(cy + Math.Sin(a) * rSrc);
+                    x = (int)Math.Round(c.HalfW + Math.Cos(a) * rSrc);
+                    y = (int)Math.Round(c.HalfH + Math.Sin(a) * rSrc);
                     break;
                 }
                 case 1:
-                    EvalStretchShift(0.5f, 0.5f, p.MovePct * 0.85f, p.Rotation, p.StretchSinShake, p.StretchSinLoops, w, h, ref x, ref y);
+                    EvalStretchShift(c.HalfW, c.HalfH, c.ScopeCenterInvMaxR, c.ScopeSubAmp, p.Rotation, p.StretchSinShake, p.StretchSinLoops, ref x, ref y);
                     break;
                 case 2:
-                    EvalLinearShift(p, w, h, resScale, ref x, ref y);
+                    EvalLinearShift(ref p, ref c, ref x, ref y);
                     break;
                 default:
-                    EvalCombShear(p.Band, p.Speed, p.Vertical, w, resScale, ref x, ref y);
+                    EvalCombShear(c.CombBand, c.CombSpeed, c.CombPeriod, p.Vertical, c.W, ref x, ref y);
                     break;
             }
         }
 
-        // Executes LUT gather (with optional smooth warp morphing) + exact WMP 5-tap SWAR (3*m + c) >> 2 blur.
+        // Executes LUT gather (with zero-IDIV packed-XY morphing) + exact WMP 5-tap SWAR (3*m + c) >> 2 blur.
         public unsafe void ApplyFeedback(uint[] src, uint[] dst, int width, int height)
         {
             if (_lut == null || _temp == null || width != _width || height != _height) return;
@@ -587,22 +659,25 @@ namespace AlchemyWallpaper.Core.Alchemy
                     int inv256 = 256 - t256;
                     int maxX = width - 1;
                     int maxY = height - 1;
-                    fixed (int* pPrev = _prevLut)
-                    fixed (int* pNext = _lut)
+                    fixed (int* pPrevXY = _prevLutXY)
+                    fixed (int* pNextXY = _lutXY)
+                    fixed (int* pMorphXY = _morphLutXY)
                     fixed (int* pOut = _morphLut)
                     {
+                        // Zero-IDIV coordinate morph using packed (y << 16) | x
                         for (int i = 0; i < count; i++)
                         {
-                            int a = pPrev[i];
-                            int b = pNext[i];
-                            int ay = a / width;
-                            int ax = a - ay * width;
-                            int by = b / width;
-                            int bx = b - by * width;
+                            int a = pPrevXY[i];
+                            int b = pNextXY[i];
+                            int ax = a & 0xFFFF;
+                            int ay = a >> 16;
+                            int bx = b & 0xFFFF;
+                            int by = b >> 16;
                             int mx = (ax * inv256 + bx * t256) >> 8;
                             int my = (ay * inv256 + by * t256) >> 8;
                             if (mx < 0) mx = 0; else if (mx > maxX) mx = maxX;
                             if (my < 0) my = 0; else if (my > maxY) my = maxY;
+                            pMorphXY[i] = (my << 16) | mx;
                             pOut[i] = my * width + mx;
                         }
                     }
@@ -618,13 +693,11 @@ namespace AlchemyWallpaper.Core.Alchemy
             fixed (uint* pDst = dst)
             fixed (int* pLut = activeLut)
             {
-                // Pass 1: Fast LUT gather
                 for (int i = 0; i < count; i++)
                 {
                     pTmp[i] = pSrc[pLut[i]];
                 }
 
-                // Fill border rows with pure opaque black so trails drain cleanly off edges
                 int lastRow = (height - 1) * width;
                 for (int x = 0; x < width; x++)
                 {
@@ -632,10 +705,6 @@ namespace AlchemyWallpaper.Core.Alchemy
                     pDst[lastRow + x] = 0xFF000000u;
                 }
 
-                // Pass 2: Authentic WMP mpvis.dll 5-tap SWAR blur:
-                // m = (up + down + left + right) >> 2
-                // out = (3 * m + center) >> 2  (75% neighbor mean + 25% center)
-                // plus silky ~1.2% tail fade (253/256) so StretchShift/Kaleidoscope edges melt into deep obsidian black.
                 for (int y = 1; y < height - 1; y++)
                 {
                     int row = y * width;
@@ -661,7 +730,6 @@ namespace AlchemyWallpaper.Core.Alchemy
                         uint outRB = ((mRB * 3u + (c & 0x00FF00FFu)) >> 2) & 0x00FF00FFu;
                         uint outG = ((mG * 3u + (c & 0x0000FF00u)) >> 2) & 0x0000FF00u;
 
-                        // Gentle ~1.5% tail attenuation (252/256) keeps lush long trails while preventing grey edge washout
                         uint cr = (((outRB >> 16) & 0xFFu) * 252u) >> 8;
                         uint cg = (((outG >> 8) & 0xFFu) * 252u) >> 8;
                         uint cb = ((outRB & 0xFFu) * 252u) >> 8;

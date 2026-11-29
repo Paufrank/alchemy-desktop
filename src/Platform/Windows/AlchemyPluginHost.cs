@@ -1,13 +1,10 @@
 using System;
-using System.Diagnostics;
-using System.IO;
-using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using AlchemyWallpaper.Core;
 
 namespace AlchemyWallpaper.Platform.Windows
 {
+    // Optional legacy AIMP DLL host (used ONLY when --legacy-dll <path> is explicitly passed).
     internal sealed class AlchemyPluginHost : IVisualizerBackend
     {
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
@@ -63,99 +60,53 @@ namespace AlchemyWallpaper.Platform.Windows
         public int Width { get { return _width; } }
         public int Height { get { return _height; } }
 
-        public static string ExtractEmbeddedDll()
-        {
-            string dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "AlchemyWallpaper");
-            Directory.CreateDirectory(dir);
-            string dllPath = Path.Combine(dir, "aimp_alchemy.dll");
-
-            using (Stream res = Assembly.GetExecutingAssembly().GetManifestResourceStream("aimp_alchemy.dll"))
-            {
-                if (res == null)
-                {
-                    string local = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "aimp_alchemy.dll");
-                    if (File.Exists(local)) return local;
-                    throw new FileNotFoundException("Embedded aimp_alchemy.dll resource not found.");
-                }
-
-                byte[] expected;
-                using (MemoryStream ms = new MemoryStream())
-                {
-                    res.CopyTo(ms);
-                    expected = ms.ToArray();
-                }
-
-                bool needWrite = !File.Exists(dllPath) || new FileInfo(dllPath).Length != expected.Length;
-                if (!needWrite)
-                {
-                    using (SHA256 sha = SHA256.Create())
-                    {
-                        byte[] h1 = sha.ComputeHash(expected);
-                        byte[] h2 = sha.ComputeHash(File.ReadAllBytes(dllPath));
-                        for (int i = 0; i < h1.Length; i++)
-                        {
-                            if (h1[i] != h2[i]) { needWrite = true; break; }
-                        }
-                    }
-                }
-
-                if (needWrite)
-                {
-                    try
-                    {
-                        File.WriteAllBytes(dllPath, expected);
-                    }
-                    catch
-                    {
-                        dllPath = Path.Combine(dir, "aimp_alchemy_" + Process.GetCurrentProcess().Id + ".dll");
-                        File.WriteAllBytes(dllPath, expected);
-                    }
-                }
-            }
-            return dllPath;
-        }
-
         public AlchemyPluginHost(string dllPath, int width, int height)
         {
             _width = Math.Max(64, Math.Min(3840, width));
             _height = Math.Max(64, Math.Min(2160, height));
 
-            _hModule = Native.LoadLibrary(dllPath);
-            if (_hModule == IntPtr.Zero)
-                throw new InvalidOperationException("Failed to load aimp_alchemy.dll, Win32 error=" + Marshal.GetLastWin32Error());
+            try
+            {
+                _hModule = Native.LoadLibrary(dllPath);
+                if (_hModule == IntPtr.Zero)
+                    throw new InvalidOperationException("Failed to load legacy DLL, Win32 error=" + Marshal.GetLastWin32Error());
 
-            IntPtr proc = Native.GetProcAddress(_hModule, "AIMPPluginGetHeader");
-            if (proc == IntPtr.Zero)
-                throw new InvalidOperationException("AIMPPluginGetHeader export not found.");
+                IntPtr proc = Native.GetProcAddress(_hModule, "AIMPPluginGetHeader");
+                if (proc == IntPtr.Zero)
+                    throw new InvalidOperationException("AIMPPluginGetHeader export not found.");
 
-            AimpPluginGetHeaderDelegate getHeader = (AimpPluginGetHeaderDelegate)Marshal.GetDelegateForFunctionPointer(proc, typeof(AimpPluginGetHeaderDelegate));
-            int hr = getHeader(out _pluginPtr);
-            if (hr != 0 || _pluginPtr == IntPtr.Zero)
-                throw new InvalidOperationException("AIMPPluginGetHeader failed: 0x" + hr.ToString("X8"));
+                AimpPluginGetHeaderDelegate getHeader = (AimpPluginGetHeaderDelegate)Marshal.GetDelegateForFunctionPointer(proc, typeof(AimpPluginGetHeaderDelegate));
+                int hr = getHeader(out _pluginPtr);
+                if (hr != 0 || _pluginPtr == IntPtr.Zero)
+                    throw new InvalidOperationException("AIMPPluginGetHeader failed: 0x" + hr.ToString("X8"));
 
-            BuildMockCore();
+                BuildMockCore();
 
-            IntPtr pvt = Marshal.ReadIntPtr(_pluginPtr);
-            _pluginRelease = GetVtableDelegate<AddRefReleaseDelegate>(pvt, 2);
-            PluginInitDelegate pluginInit = GetVtableDelegate<PluginInitDelegate>(pvt, 5);
-            _pluginFinalize = GetVtableDelegate<PluginFinalizeDelegate>(pvt, 6);
+                IntPtr pvt = Marshal.ReadIntPtr(_pluginPtr);
+                _pluginRelease = GetVtableDelegate<AddRefReleaseDelegate>(pvt, 2);
+                PluginInitDelegate pluginInit = GetVtableDelegate<PluginInitDelegate>(pvt, 5);
+                _pluginFinalize = GetVtableDelegate<PluginFinalizeDelegate>(pvt, 6);
 
-            hr = pluginInit(_pluginPtr, _coreObjPtr);
-            if (hr != 0 || _vizPtr == IntPtr.Zero)
-                throw new InvalidOperationException("CAIMPAlchemyPlugin::Initialize failed: 0x" + hr.ToString("X8"));
+                hr = pluginInit(_pluginPtr, _coreObjPtr);
+                if (hr != 0 || _vizPtr == IntPtr.Zero)
+                    throw new InvalidOperationException("CAIMPAlchemyPlugin::Initialize failed: 0x" + hr.ToString("X8"));
 
-            IntPtr vvt = Marshal.ReadIntPtr(_vizPtr);
-            _vizInit = GetVtableDelegate<VizInitializeDelegate>(vvt, 6);
-            _vizFinalize = GetVtableDelegate<VizFinalizeDelegate>(vvt, 7);
-            _vizDraw = GetVtableDelegate<VizDrawDelegate>(vvt, 9);
-            _vizResize = GetVtableDelegate<VizResizeDelegate>(vvt, 10);
+                IntPtr vvt = Marshal.ReadIntPtr(_vizPtr);
+                _vizInit = GetVtableDelegate<VizInitializeDelegate>(vvt, 6);
+                _vizFinalize = GetVtableDelegate<VizFinalizeDelegate>(vvt, 7);
+                _vizDraw = GetVtableDelegate<VizDrawDelegate>(vvt, 9);
+                _vizResize = GetVtableDelegate<VizResizeDelegate>(vvt, 10);
 
-            _visualDataBuf = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(AimpVisualData)));
-            hr = _vizInit(_vizPtr, _width, _height);
-            if (hr != 0)
-                throw new InvalidOperationException("CAIMPAlchemyVisualization::Initialize failed: 0x" + hr.ToString("X8"));
+                _visualDataBuf = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(AimpVisualData)));
+                hr = _vizInit(_vizPtr, _width, _height);
+                if (hr != 0)
+                    throw new InvalidOperationException("CAIMPAlchemyVisualization::Initialize failed: 0x" + hr.ToString("X8"));
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
         }
 
         private void BuildMockCore()

@@ -58,6 +58,7 @@ namespace AlchemyWallpaper
     internal sealed class WallpaperAppContext : ApplicationContext, IWallpaperController
     {
         private readonly AppSettings _settings;
+        private readonly Icon _sharedIcon;
         private readonly AudioEngine _audio;
         private readonly DesktopWallpaperHost _host;
         private readonly TrayController _tray;
@@ -87,13 +88,14 @@ namespace AlchemyWallpaper
         public WallpaperAppContext(string legacyDllPath, AppSettings settings, bool windowedOnly, bool openSettingsOnStart, EventWaitHandle wakeupEvent)
         {
             _settings = settings;
+            _sharedIcon = Native.TryExtractExeIcon();
             _audio = new AudioEngine(true);
-            _host = new DesktopWallpaperHost(legacyDllPath, _audio, _settings, windowedOnly);
+            _host = new DesktopWallpaperHost(legacyDllPath, _audio, _settings, windowedOnly, _sharedIcon);
             _host.FormClosed += OnHostClosed;
 
             _host.Show();
 
-            _tray = new TrayController(this, openSettingsOnStart);
+            _tray = new TrayController(this, openSettingsOnStart, _sharedIcon);
 
             _wakeupEvent = wakeupEvent;
             if (_wakeupEvent != null)
@@ -108,7 +110,7 @@ namespace AlchemyWallpaper
             if (_exiting || _host == null || _host.IsDisposed) return;
             try
             {
-                if (_host.IsHandleCreated)
+                if (_host.SurfaceHandle != IntPtr.Zero)
                 {
                     _host.BeginInvoke((MethodInvoker)delegate
                     {
@@ -150,10 +152,7 @@ namespace AlchemyWallpaper
 
         public void TogglePreviewWindow()
         {
-            Icon icon = (_tray != null && _tray.SettingsForm != null && !_tray.SettingsForm.IsDisposed)
-                ? _tray.SettingsForm.Icon
-                : null;
-            _host.TogglePreviewWindow(icon);
+            _host.TogglePreviewWindow(_sharedIcon != null ? _sharedIcon : (_tray != null ? _tray.AppIcon : null));
         }
 
         public bool IsAutostartEnabled()
@@ -206,6 +205,10 @@ namespace AlchemyWallpaper
                 if (_audio != null)
                 {
                     try { _audio.Dispose(); } catch { }
+                }
+                if (_sharedIcon != null)
+                {
+                    try { _sharedIcon.Dispose(); } catch { }
                 }
             }
             base.Dispose(disposing);
@@ -297,6 +300,18 @@ namespace AlchemyWallpaper
                 else if (a == "--uninstall-autostart") { Autostart.SetEnabled(false); return 0; }
             }
 
+            if (!string.IsNullOrEmpty(legacyDllPath) && !File.Exists(legacyDllPath))
+            {
+                string msg = "Legacy DLL not found: " + legacyDllPath;
+                Native.LogDebug("Startup error: " + msg);
+                Console.Error.WriteLine("ERROR: " + msg);
+                if (selfTestPng == null && capturePresetsDir == null && captureUiDir == null)
+                {
+                    MessageBox.Show(msg, "Alchemy Desktop", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                return 1;
+            }
+
             if (selfTestPng != null)
                 return RunSelfTest(selfTestPng, legacyDllPath);
 
@@ -354,9 +369,14 @@ namespace AlchemyWallpaper
             return 0;
         }
 
-        private static void CreateTestDib(int w, int h, out IntPtr memDc, out IntPtr hbmp, out IntPtr oldBmp, out IntPtr bits)
+        private static bool CreateTestDib(int w, int h, out IntPtr memDc, out IntPtr hbmp, out IntPtr oldBmp, out IntPtr bits)
         {
             memDc = Native.CreateCompatibleDC(IntPtr.Zero);
+            hbmp = IntPtr.Zero;
+            oldBmp = IntPtr.Zero;
+            bits = IntPtr.Zero;
+            if (memDc == IntPtr.Zero) return false;
+
             Native.BITMAPINFOHEADER bmi = new Native.BITMAPINFOHEADER();
             bmi.biSize = (uint)Marshal.SizeOf(typeof(Native.BITMAPINFOHEADER));
             bmi.biWidth = w;
@@ -365,7 +385,17 @@ namespace AlchemyWallpaper
             bmi.biBitCount = 32;
             bmi.biCompression = 0;
             hbmp = Native.CreateDIBSection(memDc, ref bmi, 0, out bits, IntPtr.Zero, 0);
+            if (hbmp == IntPtr.Zero || bits == IntPtr.Zero)
+            {
+                if (hbmp != IntPtr.Zero) Native.DeleteObject(hbmp);
+                Native.DeleteDC(memDc);
+                memDc = IntPtr.Zero;
+                hbmp = IntPtr.Zero;
+                bits = IntPtr.Zero;
+                return false;
+            }
             oldBmp = Native.SelectObject(memDc, hbmp);
+            return true;
         }
 
         private static void FreeTestDib(ref IntPtr memDc, ref IntPtr hbmp, ref IntPtr oldBmp)
@@ -411,7 +441,11 @@ namespace AlchemyWallpaper
         {
             const int W = 960, H = 540;
             IntPtr memDc = IntPtr.Zero, hbmp = IntPtr.Zero, old = IntPtr.Zero, bits = IntPtr.Zero;
-            CreateTestDib(W, H, out memDc, out hbmp, out old, out bits);
+            if (!CreateTestDib(W, H, out memDc, out hbmp, out old, out bits))
+            {
+                Console.WriteLine("CAPTURE_PRESETS_FAIL create_dib");
+                return 1;
+            }
 
             string[] slugs = new string[]
             {
@@ -438,6 +472,7 @@ namespace AlchemyWallpaper
                 using (AudioEngine audio = new AudioEngine(false))
                 {
                     backend.AutoCycleEnabled = false;
+                    backend.DeterministicStepMode = true;
                     AimpVisualData vd = AimpVisualData.Create();
                     AppSettings cfg = new AppSettings();
                     cfg.OscEnergy = 1.15f;
@@ -447,11 +482,10 @@ namespace AlchemyWallpaper
                     {
                         backend.SelectPreset(p, true);
                         cfg.OscillationMode = oscForPreset[p % oscForPreset.Length];
-                        for (int f = 0; f < 55; f++)
+                        for (int f = 0; f < 65; f++)
                         {
-                            audio.FillVisualData(ref vd, cfg);
+                            audio.StepDeterministic(ref vd, cfg, 1.0 / 32.0);
                             backend.DrawToBgra(bits, W, H, ref vd);
-                            Thread.Sleep(2);
                         }
 
                         string file = p < slugs.Length ? slugs[p] : ("preset_" + p + ".png");
@@ -493,8 +527,13 @@ namespace AlchemyWallpaper
             int hz = Native.GetMonitorRefreshHz();
             const int W = 960, H = 540;
             IntPtr memDc = IntPtr.Zero, hbmp = IntPtr.Zero, old = IntPtr.Zero, bits = IntPtr.Zero;
-            CreateTestDib(W, H, out memDc, out hbmp, out old, out bits);
+            if (!CreateTestDib(W, H, out memDc, out hbmp, out old, out bits))
+            {
+                Console.WriteLine("CAPTURE_UI_FAIL create_dib");
+                return 1;
+            }
 
+            Icon sharedIcon = null;
             try
             {
                 Directory.CreateDirectory(outDir);
@@ -510,12 +549,12 @@ namespace AlchemyWallpaper
                 using (AudioEngine audio = new AudioEngine(false))
                 {
                     backend.AutoCycleEnabled = false;
+                    backend.DeterministicStepMode = true;
                     AimpVisualData vd = AimpVisualData.Create();
-                    for (int f = 0; f < 50; f++)
+                    for (int f = 0; f < 65; f++)
                     {
-                        audio.FillVisualData(ref vd, cfg);
+                        audio.StepDeterministic(ref vd, cfg, 1.0 / 32.0);
                         backend.DrawToBgra(bits, W, H, ref vd);
-                        Thread.Sleep(2);
                     }
                     if (audio.PeakL > 0.15f) peakL = audio.PeakL;
                     if (audio.PeakR > 0.15f) peakR = audio.PeakR;
@@ -528,8 +567,9 @@ namespace AlchemyWallpaper
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
 
+                sharedIcon = Native.TryExtractExeIcon();
                 CaptureUiController ctrl = new CaptureUiController(uiSettings, memDc, W, H, hz, peakL, peakR, effectName);
-                using (ControlPanelForm form = new ControlPanelForm(ctrl))
+                using (ControlPanelForm form = new ControlPanelForm(ctrl, sharedIcon))
                 {
                     form.CapturePreviewScreenshots(outDir);
                 }
@@ -567,6 +607,7 @@ namespace AlchemyWallpaper
             }
             finally
             {
+                if (sharedIcon != null) sharedIcon.Dispose();
                 FreeTestDib(ref memDc, ref hbmp, ref old);
             }
         }
@@ -576,10 +617,15 @@ namespace AlchemyWallpaper
             int hz = Native.GetMonitorRefreshHz();
             const int W = 960, H = 540;
             IntPtr memDc = IntPtr.Zero, hbmp = IntPtr.Zero, old = IntPtr.Zero, bits = IntPtr.Zero;
-            CreateTestDib(W, H, out memDc, out hbmp, out old, out bits);
+            if (!CreateTestDib(W, H, out memDc, out hbmp, out old, out bits))
+            {
+                Console.WriteLine("SELF_TEST_FAIL create_dib");
+                return 1;
+            }
 
             NativeWindow testWin = new NativeWindow();
             DCompPresenter dcomp = null;
+            DCompPresenter dcompFallback = null;
             try
             {
                 CreateParams cp = new CreateParams();
@@ -633,7 +679,7 @@ namespace AlchemyWallpaper
                         int lastHr = 0;
                         for (int f = 0; f < 65; f++)
                         {
-                            audio.FillVisualData(ref vd, cfg);
+                            audio.StepDeterministic(ref vd, cfg, 1.0 / 32.0);
                             legacy.Draw(memDc, ref vd);
                             Native.GdiFlush();
                             lastHr = dcomp.Present(bits, W, H, cfg);
@@ -660,6 +706,7 @@ namespace AlchemyWallpaper
                 using (AudioEngine audio = new AudioEngine(true))
                 {
                     backend.AutoCycleEnabled = false;
+                    backend.DeterministicStepMode = true;
                     AimpVisualData vd = AimpVisualData.Create();
                     AppSettings cfg = new AppSettings();
                     int presented = 0;
@@ -682,7 +729,7 @@ namespace AlchemyWallpaper
                             cfg.Contrast = 1.08f;
                             cfg.Saturation = 1.15f;
 
-                            audio.FillVisualData(ref vd, cfg);
+                            audio.StepDeterministic(ref vd, cfg, 1.0 / 32.0);
                             backend.DrawToBgra(bits, W, H, ref vd);
                             lastHr = dcomp.Present(bits, W, H, cfg);
                             if (lastHr < 0)
@@ -706,14 +753,15 @@ namespace AlchemyWallpaper
                     cfg.OscillationMode = OscillationMode.SynthPulse;
                     backend.Resize(RW, RH);
                     FreeTestDib(ref memDc, ref hbmp, ref old);
-                    CreateTestDib(RW, RH, out memDc, out hbmp, out old, out bits);
+                    if (!CreateTestDib(RW, RH, out memDc, out hbmp, out old, out bits))
+                        return 7;
                     if (!dcomp.Resize(RW, RH, 1920, 1080, out err))
                     {
                         Native.LogDebug("SelfTest Resize(1280x720->1920x1080) failed: " + err);
                         Console.WriteLine("SELF_TEST_FAIL dcomp_resize_up=" + err);
                         return 7;
                     }
-                    audio.FillVisualData(ref vd, cfg);
+                    audio.StepDeterministic(ref vd, cfg, 1.0 / 32.0);
                     backend.DrawToBgra(bits, RW, RH, ref vd);
                     lastHr = dcomp.Present(bits, RW, RH, cfg);
                     if (lastHr < 0)
@@ -727,14 +775,15 @@ namespace AlchemyWallpaper
                     // Dynamic resize back to 960x540 -> 960x540
                     backend.Resize(W, H);
                     FreeTestDib(ref memDc, ref hbmp, ref old);
-                    CreateTestDib(W, H, out memDc, out hbmp, out old, out bits);
+                    if (!CreateTestDib(W, H, out memDc, out hbmp, out old, out bits))
+                        return 9;
                     if (!dcomp.Resize(W, H, W, H, out err))
                     {
                         Native.LogDebug("SelfTest Resize(restore) failed: " + err);
                         Console.WriteLine("SELF_TEST_FAIL dcomp_resize_down=" + err);
                         return 9;
                     }
-                    audio.FillVisualData(ref vd, cfg);
+                    audio.StepDeterministic(ref vd, cfg, 1.0 / 32.0);
                     backend.DrawToBgra(bits, W, H, ref vd);
                     lastHr = dcomp.Present(bits, W, H, cfg);
                     if (lastHr < 0)
@@ -745,8 +794,32 @@ namespace AlchemyWallpaper
                     }
                     presented++;
 
+                    // Release HLSL DComp presenter cleanly, then verify non-HLSL fallback path (direct swapchain blit + Visual.SetTransform)
+                    dcomp.Dispose();
+                    dcomp = null;
+
+                    string fbInfo;
+                    if (!DCompPresenter.TryCreate(out dcompFallback, out fbInfo, true) || dcompFallback.ShaderActive)
+                    {
+                        Console.WriteLine("SELF_TEST_FAIL dcomp_fallback_init=" + fbInfo);
+                        return 12;
+                    }
+                    if (!dcompFallback.AttachTarget(testWin.Handle, out err) ||
+                        !dcompFallback.Resize(W, H, 1920, 1080, out err))
+                    {
+                        Console.WriteLine("SELF_TEST_FAIL dcomp_fallback_resize=" + err);
+                        return 13;
+                    }
+                    int fbHr = dcompFallback.Present(bits, W, H, cfg);
+                    if (fbHr < 0)
+                    {
+                        Console.WriteLine(string.Format("SELF_TEST_FAIL dcomp_fallback_present hr=0x{0:X8}", fbHr));
+                        return 14;
+                    }
+                    presented++;
+
                     string summary = string.Format(CultureInfo.InvariantCulture,
-                        "SELF_TEST_OK engine=PureCSharp presets={0} dcomp={1} hz={2} fps={3:0.0} upscaleModes=4 oscModes=6 frames={4} lastHr=0x{5:X8} resize=OK nonBlack={6}/{7} badAlpha={8}",
+                        "SELF_TEST_OK engine=PureCSharp presets={0} dcomp={1} fallback=OK hz={2} fps={3:0.0} upscaleModes=4 oscModes=6 frames={4} lastHr=0x{5:X8} resize=OK nonBlack={6}/{7} badAlpha={8}",
                         presetCount, initInfo, hz, fps, presented, lastHr, nonBlack, W * H, badAlpha);
                     Native.LogDebug(summary);
                     Console.WriteLine(summary);
@@ -755,6 +828,7 @@ namespace AlchemyWallpaper
             }
             finally
             {
+                if (dcompFallback != null) dcompFallback.Dispose();
                 if (dcomp != null) dcomp.Dispose();
                 if (testWin.Handle != IntPtr.Zero) testWin.DestroyHandle();
                 FreeTestDib(ref memDc, ref hbmp, ref old);

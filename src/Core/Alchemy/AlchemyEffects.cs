@@ -321,6 +321,7 @@ namespace AlchemyWallpaper.Core.Alchemy
         AlchemyEffectKind Kind { get; }
         string DisplayName { get; }
         void Randomize(int width, int height, Random rng, bool useShowcaseColors, int showcaseIndex);
+        void OnResize(int oldWidth, int oldHeight, int newWidth, int newHeight);
         unsafe void Render(uint* dst, int width, int height, ref AimpVisualData vd, ref AlchemyAudioMetrics m, float effectAlpha, Random rng);
     }
 
@@ -382,6 +383,26 @@ namespace AlchemyWallpaper.Core.Alchemy
                 _colorA.Reset(AlchemyColor.RandomRgb(rng), AlchemyColor.RandomRgb(rng), 45 + rng.Next(55), 1, rng);
                 _colorB.Reset(AlchemyColor.RandomRgb(rng), AlchemyColor.RandomRgb(rng), 45 + rng.Next(55), 1, rng);
             }
+        }
+
+        public void OnResize(int oldWidth, int oldHeight, int newWidth, int newHeight)
+        {
+            if (oldWidth > 0 && oldHeight > 0)
+            {
+                float sx = newWidth / (float)oldWidth;
+                float sy = newHeight / (float)oldHeight;
+                _x *= sx;
+                _y *= sy;
+                _vx *= sx;
+                _vy *= sy;
+                _baseR *= sy;
+                _radius *= sy;
+            }
+            float margin = Math.Max(14f, _baseR * 1.1f);
+            if (_x < margin) _x = margin;
+            else if (_x > newWidth - margin) _x = Math.Max(margin, newWidth - margin);
+            if (_y < margin) _y = margin;
+            else if (_y > newHeight - margin) _y = Math.Max(margin, newHeight - margin);
         }
 
         public unsafe void Render(uint* dst, int width, int height, ref AimpVisualData vd, ref AlchemyAudioMetrics m, float effectAlpha, Random rng)
@@ -530,6 +551,12 @@ namespace AlchemyWallpaper.Core.Alchemy
             _scale = scale;
         }
 
+        public void OnResize(int oldWidth, int oldHeight, int newWidth, int newHeight)
+        {
+            if (oldHeight > 0)
+                _smoothR *= (newHeight / (float)oldHeight);
+        }
+
         public unsafe void Render(uint* dst, int width, int height, ref AimpVisualData vd, ref AlchemyAudioMetrics m, float effectAlpha, Random rng)
         {
             if (effectAlpha <= 0.01f) return;
@@ -670,6 +697,11 @@ namespace AlchemyWallpaper.Core.Alchemy
             AlchemyColor.GetShowcaseColors(showcaseIndex, out cA, out cB);
             _colorA.Reset(cA, AlchemyColor.RandomRgb(rng), 85, 1, rng);
             _colorB.Reset(cB, AlchemyColor.RandomRgb(rng), 95, 1, rng);
+        }
+
+        public void OnResize(int oldWidth, int oldHeight, int newWidth, int newHeight)
+        {
+            // WonderWave coordinates are computed from center & diagonal each frame; preserve colors/angles intact
         }
 
         public unsafe void Render(uint* dst, int width, int height, ref AimpVisualData vd, ref AlchemyAudioMetrics m, float effectAlpha, Random rng)

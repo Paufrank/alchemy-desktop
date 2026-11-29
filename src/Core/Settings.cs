@@ -88,7 +88,6 @@ namespace AlchemyWallpaper.Core
                 string dir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "AlchemyWallpaper");
-                Directory.CreateDirectory(dir);
                 return Path.Combine(dir, "settings.ini");
             }
         }
@@ -169,11 +168,15 @@ namespace AlchemyWallpaper.Core
 
         public static AppSettings Load()
         {
+            return LoadFrom(SettingsPath);
+        }
+
+        public static AppSettings LoadFrom(string path)
+        {
             AppSettings s = new AppSettings();
             try
             {
-                string path = SettingsPath;
-                if (!File.Exists(path)) return s;
+                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return s;
 
                 bool hasOscMode = false;
                 bool hasFramePacing = false;
@@ -301,9 +304,19 @@ namespace AlchemyWallpaper.Core
 
         public void Save()
         {
+            SaveTo(SettingsPath);
+        }
+
+        public void SaveTo(string path)
+        {
             try
             {
+                if (string.IsNullOrEmpty(path)) return;
                 Clamp();
+                string dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+
                 CultureInfo inv = CultureInfo.InvariantCulture;
                 string[] lines = new string[]
                 {
@@ -325,7 +338,26 @@ namespace AlchemyWallpaper.Core
                     "AutoPauseFullscreen=" + (AutoPauseFullscreen ? "1" : "0"),
                     "StartMinimized=" + (StartMinimized ? "1" : "0")
                 };
-                File.WriteAllLines(SettingsPath, lines, Encoding.UTF8);
+
+                // Atomic save: write temp file first, then swap cleanly so a crash never truncates settings.ini
+                string tmp = path + ".tmp";
+                File.WriteAllLines(tmp, lines, Encoding.UTF8);
+                if (File.Exists(path))
+                {
+                    try
+                    {
+                        File.Replace(tmp, path, null, true);
+                    }
+                    catch
+                    {
+                        File.Copy(tmp, path, true);
+                        try { File.Delete(tmp); } catch { }
+                    }
+                }
+                else
+                {
+                    File.Move(tmp, path);
+                }
             }
             catch
             {

@@ -138,10 +138,6 @@ namespace AlchemyWallpaper.Core.Alchemy
                 float t = (float)Math.Sin(ratio * (Math.PI * 0.5));
                 Current = AlchemyColor.Lerp256(From, To, (int)(t * 256f + 0.5f));
             }
-            else if (Ramping)
-            {
-                Reset(To, From, Segments * Period, Segments, rng);
-            }
             else if (Enabled)
             {
                 int nextPeriod = Math.Max(24, (rng != null ? rng.Next(MaxPeriod) : 40) + 16);

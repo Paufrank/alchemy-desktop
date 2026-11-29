@@ -157,6 +157,7 @@ if (-not $sources -or $sources.Count -eq 0) {
     /optimize+ `
     /unsafe `
     /warn:4 `
+    /warnaserror `
     /codepage:65001 `
     "/win32manifest:$manifest" `
     "/win32icon:$ico" `
