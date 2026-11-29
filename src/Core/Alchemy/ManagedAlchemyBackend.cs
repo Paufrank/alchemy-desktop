@@ -3,87 +3,89 @@ using System.Diagnostics;
 
 namespace AlchemyWallpaper.Core.Alchemy
 {
-    // Pure open-source cross-platform C# Alchemy visualizer engine (MIT).
-    // Zero Win32, GDI, or System.Drawing dependencies — compiles identically on .NET 4.x (C# 5.0) and .NET 8.0 (Linux/macOS/Windows).
+    // Authentic 1-to-1 MIT WMP Alchemy Engine (zero Win32 / GDI / System.Drawing dependencies).
+    // Features:
+    //  - Authentic ~32 Hz fixed internal simulation step + 165 Hz temporal silk cross-interpolation
+    //  - Asynchronous multi-slot combinatorial Random scheduler (Slot 1 Shift warp with 20-tick morphing,
+    //    Slot 2 Draw #1 + independent Slot 6 Draw #2 with smooth fade-in/out, Slot 8 BassBounce zoom spring)
+    //  - Pure lerp ink, exact 5-tap SWAR (3*m + c) >> 2 blur, exact shaded AtomBalls, SuperStar, WonderWave,
+    //    CombShear, LinearShift, StretchShift, and 5-mode ShiftOScope kaleidoscope.
     public sealed class ManagedAlchemyBackend : IVisualizerBackend
     {
-        private struct PresetDef
-        {
-            public string Name;
-            public AlchemyEffectKind Effect;
-            public AlchemyKernelKind Kernel;
-            public int Decay256;
-            public int KernelVariant;
-        }
+        private const float SimStepSec = 1.0f / 32.0f; // Authentic ~32 Hz WMP Alchemy simulation pace
 
-        private static readonly PresetDef[] _presets = new PresetDef[]
+        private static readonly string[] _showcaseNames = new string[]
         {
-            new PresetDef { Name = "Atom Balls · Comb Shear",      Effect = AlchemyEffectKind.AtomBalls,   Kernel = AlchemyKernelKind.CombShear,    Decay256 = 247, KernelVariant = 0 },
-            new PresetDef { Name = "Super Star · Stretch Shift",   Effect = AlchemyEffectKind.SuperStar,   Kernel = AlchemyKernelKind.StretchShift, Decay256 = 245, KernelVariant = 0 },
-            new PresetDef { Name = "Wonder Wave · Vortex",         Effect = AlchemyEffectKind.WonderWave,  Kernel = AlchemyKernelKind.VortexShift,  Decay256 = 246, KernelVariant = 1 },
-            new PresetDef { Name = "Bass Bounce · Linear Shift",   Effect = AlchemyEffectKind.BassBounce,  Kernel = AlchemyKernelKind.LinearShift,  Decay256 = 245, KernelVariant = 0 },
-            new PresetDef { Name = "Shift-O-Scope · Kaleidoscope", Effect = AlchemyEffectKind.ShiftOScope, Kernel = AlchemyKernelKind.Kaleidoscope, Decay256 = 246, KernelVariant = 0 }
+            "Atom Balls · Comb Shear",
+            "Super Star · Stretch Shift",
+            "Wonder Wave · Shift O' Scope",
+            "Alchemy Classic · Linear Shift",
+            "Kaleidoscope · Stretch Shift"
         };
 
         public static int PresetCount
         {
-            get { return _presets.Length; }
+            get { return _showcaseNames.Length; }
         }
 
         public static string GetPresetName(int index)
         {
-            int idx = ((index % _presets.Length) + _presets.Length) % _presets.Length;
-            return _presets[idx].Name;
+            int idx = ((index % _showcaseNames.Length) + _showcaseNames.Length) % _showcaseNames.Length;
+            return _showcaseNames[idx];
         }
 
         private readonly object _sync = new object();
-        private readonly Random _rng = new Random();
-        private readonly AlchemyPalette _palette;
-        private readonly AlchemyWarpKernel _kernel = new AlchemyWarpKernel();
-        private readonly IAlchemyEffect[] _effects;
+        private Random _rng = new Random();
         private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private readonly BallShadeCache _ballCache = new BallShadeCache();
+        private readonly AlchemyWarpKernel _kernel = new AlchemyWarpKernel();
+        private readonly BassBounceSpring _bassBounce = new BassBounceSpring();
 
-        // 30-frame rolling bass history for authentic WMP Alchemy beat / bigBeat detection
+        // Two independent pools of foreground effects so Slot 2 and Slot 6 never share mutable state
+        private readonly IAlchemyDrawEffect[] _slot2Effects;
+        private readonly IAlchemyDrawEffect[] _slot6Effects;
+
+        // 30-frame rolling bass history for authentic WMP beat & bigBeat detection
         private readonly float[] _bassHist = new float[30];
         private int _bassHistPos;
         private int _framesSinceBeat;
         private int _framesSinceBigBeat;
 
-        // Ping-pong BGRA32 (0xFFRRGGBB) framebuffers
+        // 3-buffer rotation for zero-copy 32 Hz sim + 165 Hz temporal interpolation
         private int _width;
         private int _height;
-        private uint[] _bufA;
-        private uint[] _bufB;
-        private bool _ping;
+        private uint[] _prevSim;
+        private uint[] _currSim;
+        private uint[] _workSim;
+
+        // Asynchronous multi-slot state (measured in 32 Hz sim ticks)
+        private int _shiftTicksLeft;
+        private int _slot2Idx;
+        private int _slot2Age;
+        private int _slot2Life;
+        private int _slot2Fade;
+
+        private bool _slot6Active;
+        private int _slot6Idx;
+        private int _slot6Age;
+        private int _slot6Life;
+        private int _slot6Fade;
+
+        private bool _bassBounceActive;
+        private int _bassBounceTicksLeft;
 
         private int _presetIndex;
-        private int _cycleVariant;
-        private double _lastTickSec;
-        private float _feedbackAccumSec;
-        private float _presetElapsedSec;
-        private float _presetPeriodSec = 30.0f;
+        private string _activeDisplayName;
         private bool _autoCycleEnabled = true;
+        private float _presetPeriodSec = 10.0f;
+        private double _lastTickSec;
+        private float _simAccumSec;
         private bool _disposed;
 
-        public int Width
-        {
-            get { return _width; }
-        }
-
-        public int Height
-        {
-            get { return _height; }
-        }
-
-        public int CurrentPresetIndex
-        {
-            get { return _presetIndex; }
-        }
-
-        public string CurrentPresetName
-        {
-            get { return _presets[_presetIndex].Name; }
-        }
+        public int Width { get { return _width; } }
+        public int Height { get { return _height; } }
+        public int CurrentPresetIndex { get { return _presetIndex; } }
+        public string CurrentPresetName { get { return _activeDisplayName; } }
 
         public bool AutoCycleEnabled
         {
@@ -94,12 +96,12 @@ namespace AlchemyWallpaper.Core.Alchemy
         public float AutoCycleSeconds
         {
             get { return _presetPeriodSec; }
-            set { _presetPeriodSec = Math.Max(5.0f, Math.Min(300.0f, value)); }
+            set { _presetPeriodSec = Math.Max(4.0f, Math.Min(300.0f, value)); }
         }
 
         public uint[] CurrentFrameBuffer
         {
-            get { return _ping ? _bufB : _bufA; }
+            get { return _currSim; }
         }
 
         public ManagedAlchemyBackend(int width, int height)
@@ -109,21 +111,25 @@ namespace AlchemyWallpaper.Core.Alchemy
 
         public ManagedAlchemyBackend(int width, int height, int initialPresetIndex)
         {
-            _palette = new AlchemyPalette(_rng);
-            _effects = new IAlchemyEffect[]
+            _slot2Effects = new IAlchemyDrawEffect[]
             {
-                new AtomBallsEffect(),
-                new SuperStarEffect(),
-                new WonderWaveEffect(),
-                new BassBounceEffect(),
-                new ShiftOScopeEffect()
+                new AtomBallsEffect(_ballCache, _rng),
+                new SuperStarEffect(_rng),
+                new WonderWaveEffect(_rng)
+            };
+            _slot6Effects = new IAlchemyDrawEffect[]
+            {
+                new AtomBallsEffect(_ballCache, _rng),
+                new SuperStarEffect(_rng),
+                new WonderWaveEffect(_rng)
             };
 
-            _presetIndex = ((initialPresetIndex % _presets.Length) + _presets.Length) % _presets.Length;
+            _presetIndex = ((initialPresetIndex % _showcaseNames.Length) + _showcaseNames.Length) % _showcaseNames.Length;
             _lastTickSec = _clock.Elapsed.TotalSeconds;
 
             Resize(width, height);
-            ApplyPresetInternal(_presetIndex, false);
+            // Start live in authentic combinatorial WMP Random mode (seeded by initialPresetIndex for pleasant opening)
+            InitRandomCombo(_presetIndex, false);
         }
 
         public void Resize(int width, int height)
@@ -134,73 +140,286 @@ namespace AlchemyWallpaper.Core.Alchemy
             lock (_sync)
             {
                 if (_disposed) return;
-                if (w == _width && h == _height && _bufA != null && _bufB != null) return;
+                if (w == _width && h == _height && _currSim != null && _prevSim != null && _workSim != null) return;
 
                 _width = w;
                 _height = h;
                 int count = w * h;
-                _bufA = new uint[count];
-                _bufB = new uint[count];
+                _prevSim = new uint[count];
+                _currSim = new uint[count];
+                _workSim = new uint[count];
                 for (int i = 0; i < count; i++)
                 {
-                    _bufA[i] = AlchemyColor.Black;
-                    _bufB[i] = AlchemyColor.Black;
+                    _prevSim[i] = AlchemyColor.Black;
+                    _currSim[i] = AlchemyColor.Black;
+                    _workSim[i] = AlchemyColor.Black;
                 }
-                _ping = false;
 
-                PresetDef def = _presets[_presetIndex];
-                _kernel.Configure(_width, _height, def.Kernel, def.KernelVariant + _cycleVariant);
-                for (int i = 0; i < _effects.Length; i++)
-                    _effects[i].Reset(_width, _height, _rng);
+                _kernel.EnsureSize(_width, _height);
+                for (int i = 0; i < _slot2Effects.Length; i++)
+                {
+                    _slot2Effects[i].Randomize(_width, _height, _rng, false, 0);
+                    _slot6Effects[i].Randomize(_width, _height, _rng, false, 0);
+                }
             }
         }
 
+        // User clicked "Next Effect / Эффект": immediately reroll fresh combinatorial WMP Alchemy pairing!
         public void NextPreset()
         {
             lock (_sync)
             {
                 if (_disposed) return;
-                int next = (_presetIndex + 1) % _presets.Length;
-                if (next == 0) _cycleVariant++;
-                ApplyPresetInternal(next, false);
+                _presetIndex = (_presetIndex + 1) % _showcaseNames.Length;
+                RerollAllSlotsSmooth();
             }
         }
 
+        // Deterministic seeded showcase presets (0..4) for --capture-presets and AlchemyCore.SmokeTest.
         public void SelectPreset(int index, bool clearBuffer)
         {
             lock (_sync)
             {
                 if (_disposed) return;
-                int idx = ((index % _presets.Length) + _presets.Length) % _presets.Length;
-                ApplyPresetInternal(idx, clearBuffer);
-            }
-        }
+                int idx = ((index % _showcaseNames.Length) + _showcaseNames.Length) % _showcaseNames.Length;
+                _presetIndex = idx;
 
-        private void ApplyPresetInternal(int index, bool clearBuffer)
-        {
-            _presetIndex = index;
-            _presetElapsedSec = 0f;
-            PresetDef def = _presets[_presetIndex];
+                // Seed RNG deterministically per showcase index so QA captures are rich & reproducible
+                _rng = new Random(20261 + idx * 7919);
 
-            _palette.SetTheme(_presetIndex + _cycleVariant, _rng);
-            if (_width > 0 && _height > 0)
-            {
-                _kernel.Configure(_width, _height, def.Kernel, def.KernelVariant + _cycleVariant);
-                _effects[(int)def.Effect].Reset(_width, _height, _rng);
-
-                if (clearBuffer && _bufA != null && _bufB != null)
+                if (clearBuffer && _prevSim != null && _currSim != null && _workSim != null)
                 {
                     int count = _width * _height;
                     for (int i = 0; i < count; i++)
                     {
-                        _bufA[i] = AlchemyColor.Black;
-                        _bufB[i] = AlchemyColor.Black;
+                        _prevSim[i] = AlchemyColor.Black;
+                        _currSim[i] = AlchemyColor.Black;
+                        _workSim[i] = AlchemyColor.Black;
                     }
+                    _simAccumSec = 0f;
+                    _bassBounce.ResetFlat();
                 }
+
+                WarpKernelParams kp;
+                switch (idx)
+                {
+                    case 0: // Atom Balls · Comb Shear (authentic twin pearl orbs + silky vertical CombShear)
+                        kp = WarpKernelParams.CreateRandom(_rng, AlchemyKernelKind.CombShear, true);
+                        kp.Band = 16;
+                        kp.Speed = 2;
+                        kp.Vertical = true;
+                        kp.ChainEnabled = false;
+                        _kernel.SetKernel(_width, _height, kp, !clearBuffer);
+                        _slot2Idx = (int)AlchemyEffectKind.AtomBalls;
+                        _slot2Effects[_slot2Idx].Randomize(_width, _height, _rng, true, 0);
+                        _slot6Active = false;
+                        _bassBounceActive = false;
+                        break;
+
+                    case 1: // Super Star · Stretch Shift (authentic pure coprime star + cubic StretchShift)
+                        kp = WarpKernelParams.CreateRandom(_rng, AlchemyKernelKind.StretchShift, true);
+                        kp.PolePctX = 0.5f;
+                        kp.PolePctY = 0.5f;
+                        kp.MovePct = 0.14f;
+                        kp.Rotation = 0.045f;
+                        kp.StretchSinShake = false;
+                        kp.ChainEnabled = false;
+                        _kernel.SetKernel(_width, _height, kp, !clearBuffer);
+                        _slot2Idx = (int)AlchemyEffectKind.SuperStar;
+                        _slot2Effects[_slot2Idx].Randomize(_width, _height, _rng, true, 1);
+                        ((SuperStarEffect)_slot2Effects[_slot2Idx]).SetStarShape(9, 0.78f);
+                        _slot6Active = false;
+                        _bassBounceActive = false;
+                        break;
+
+                    case 2: // Wonder Wave · Shift O' Scope (classic DLL homage: 4-quadrant kaleidoscope + fan + twin orbs)
+                        kp = WarpKernelParams.CreateRandom(_rng, AlchemyKernelKind.ShiftOScope, true);
+                        kp.ReflectionMode = 0; // 4-Quadrant mirror
+                        kp.SubWarpMode = 1;    // StretchShift sub-warp
+                        kp.MovePct = 0.12f;
+                        kp.Rotation = 0.03f;
+                        kp.StretchSinShake = false;
+                        kp.ChainEnabled = false;
+                        _kernel.SetKernel(_width, _height, kp, !clearBuffer);
+                        _slot2Idx = (int)AlchemyEffectKind.WonderWave;
+                        ((WonderWaveEffect)_slot2Effects[_slot2Idx]).ConfigureClassicLaserFan(_rng, 2);
+                        _slot6Active = true;
+                        _slot6Idx = (int)AlchemyEffectKind.AtomBalls;
+                        _slot6Effects[_slot6Idx].Randomize(_width, _height, _rng, true, 2);
+                        _bassBounceActive = false;
+                        break;
+
+                    case 3: // Alchemy Classic · Linear Shift (layered WonderWave + SuperStar + BassBounce)
+                        kp = WarpKernelParams.CreateRandom(_rng, AlchemyKernelKind.LinearShift, true);
+                        kp.Falloff = true;
+                        kp.FallDir = 6;
+                        kp.FallPctX = 0.025f;
+                        kp.FallPctY = 0.025f;
+                        kp.XShift = 2;
+                        kp.YShift = -2;
+                        kp.LinearSinShake = 1;
+                        kp.LinearSinLoops = 4;
+                        kp.ChainEnabled = false;
+                        _kernel.SetKernel(_width, _height, kp, !clearBuffer);
+                        _slot2Idx = (int)AlchemyEffectKind.WonderWave;
+                        _slot2Effects[_slot2Idx].Randomize(_width, _height, _rng, true, 3);
+                        _slot6Active = true;
+                        _slot6Idx = (int)AlchemyEffectKind.SuperStar;
+                        _slot6Effects[_slot6Idx].Randomize(_width, _height, _rng, true, 3);
+                        _bassBounceActive = true;
+                        _bassBounce.Randomize(_rng);
+                        break;
+
+                    default: // Kaleidoscope · Stretch Shift (circular disk mirror + SuperStar + AtomBalls)
+                        kp = WarpKernelParams.CreateRandom(_rng, AlchemyKernelKind.ShiftOScope, true);
+                        kp.ReflectionMode = 2; // Circular disk mirror
+                        kp.SubWarpMode = 1;
+                        kp.MovePct = 0.14f;
+                        kp.Rotation = -0.055f;
+                        kp.StretchSinShake = true;
+                        kp.StretchSinLoops = 3;
+                        kp.ChainEnabled = false;
+                        _kernel.SetKernel(_width, _height, kp, !clearBuffer);
+                        _slot2Idx = (int)AlchemyEffectKind.SuperStar;
+                        _slot2Effects[_slot2Idx].Randomize(_width, _height, _rng, true, 4);
+                        ((SuperStarEffect)_slot2Effects[_slot2Idx]).SetStarShape(7, 0.72f);
+                        _slot6Active = true;
+                        _slot6Idx = (int)AlchemyEffectKind.AtomBalls;
+                        _slot6Effects[_slot6Idx].Randomize(_width, _height, _rng, true, 4);
+                        _bassBounceActive = false;
+                        break;
+                }
+
+                // Start already faded in for showcase presets
+                _slot2Fade = 24;
+                _slot2Age = _slot2Fade;
+                _slot2Life = 360;
+                _slot6Fade = 24;
+                _slot6Age = _slot6Fade;
+                _slot6Life = 360;
+                _shiftTicksLeft = 360;
+                _bassBounceTicksLeft = 360;
+                _activeDisplayName = _showcaseNames[idx];
             }
         }
 
-        // IVisualizerBackend implementation: renderSurfaceHandle is a BGRA32 pixel buffer pointer (e.g. DIB bits).
+        private void InitRandomCombo(int seedHint, bool smoothMorph)
+        {
+            AlchemyKernelKind[] openingKernels = new AlchemyKernelKind[]
+            {
+                AlchemyKernelKind.ShiftOScope,
+                AlchemyKernelKind.CombShear,
+                AlchemyKernelKind.StretchShift,
+                AlchemyKernelKind.LinearShift,
+                AlchemyKernelKind.ShiftOScope
+            };
+            AlchemyKernelKind openK = openingKernels[((seedHint % openingKernels.Length) + openingKernels.Length) % openingKernels.Length];
+            WarpKernelParams kp = WarpKernelParams.CreateRandom(_rng, openK, true);
+            if (openK == AlchemyKernelKind.ShiftOScope) kp.ReflectionMode = 0;
+            _kernel.SetKernel(_width, _height, kp, smoothMorph);
+            _shiftTicksLeft = 180 + _rng.Next(240);
+
+            // Slot 2: primary effect
+            _slot2Idx = PickWeightedEffect(_rng, -1);
+            _slot2Effects[_slot2Idx].Randomize(_width, _height, _rng, true, seedHint);
+            _slot2Fade = 22;
+            _slot2Age = smoothMorph ? 0 : _slot2Fade;
+            _slot2Life = 150 + _rng.Next(190);
+
+            // Slot 6: asynchronous secondary effect (distinct from Slot 2, offset lifetime!)
+            _slot6Active = true;
+            _slot6Idx = PickWeightedEffect(_rng, _slot2Idx);
+            _slot6Effects[_slot6Idx].Randomize(_width, _height, _rng, true, (seedHint + 2) % 5);
+            _slot6Fade = 24;
+            _slot6Age = smoothMorph ? 0 : _slot6Fade;
+            _slot6Life = 110 + _rng.Next(150);
+
+            _bassBounceActive = _rng.Next(2) == 0;
+            _bassBounce.Randomize(_rng);
+            _bassBounceTicksLeft = 140 + _rng.Next(200);
+
+            UpdateDynamicDisplayName();
+        }
+
+        private void RerollAllSlotsSmooth()
+        {
+            AlchemyKernelKind prevKind = _kernel.CurrentParams.Kind;
+            WarpKernelParams nextKp = WarpKernelParams.CreateRandom(_rng, AlchemyKernelKind.CombShear, false);
+            if (nextKp.Kind == prevKind)
+            {
+                AlchemyKernelKind forced = (AlchemyKernelKind)(((int)prevKind + 1 + _rng.Next(3)) % 4);
+                nextKp = WarpKernelParams.CreateRandom(_rng, forced, true);
+            }
+            _kernel.SetKernel(_width, _height, nextKp, true);
+            _shiftTicksLeft = 180 + _rng.Next(240);
+
+            _slot2Idx = PickWeightedEffect(_rng, _slot2Idx);
+            _slot2Effects[_slot2Idx].Randomize(_width, _height, _rng, false, 0);
+            _slot2Fade = 18;
+            _slot2Age = 0;
+            _slot2Life = 140 + _rng.Next(190);
+
+            _slot6Active = _rng.Next(100) < 72;
+            if (_slot6Active)
+            {
+                _slot6Idx = PickWeightedEffect(_rng, _slot2Idx);
+                _slot6Effects[_slot6Idx].Randomize(_width, _height, _rng, false, 0);
+                _slot6Fade = 22;
+                _slot6Age = 0;
+                _slot6Life = 110 + _rng.Next(170);
+            }
+
+            _bassBounceActive = _rng.Next(100) < 48;
+            _bassBounce.Randomize(_rng);
+            _bassBounceTicksLeft = 120 + _rng.Next(220);
+
+            UpdateDynamicDisplayName();
+        }
+
+        private void UpdateDynamicDisplayName()
+        {
+            string e1 = _slot2Effects[_slot2Idx].DisplayName;
+            string kName = _kernel.CurrentParams.DisplayName;
+            if (_slot6Active)
+            {
+                string e2 = _slot6Effects[_slot6Idx].DisplayName;
+                _activeDisplayName = e1 + " + " + e2 + " · " + kName;
+            }
+            else
+            {
+                _activeDisplayName = e1 + " · " + kName;
+            }
+        }
+
+        private static int PickWeightedEffect(Random rng, int excludeIdx)
+        {
+            // Authentic WMP weights: WonderWave (1.0), AtomBalls (0.9), SuperStar (0.55)
+            float[] weights = new float[] { 0.90f, 0.55f, 1.00f };
+            float total = 0f;
+            for (int i = 0; i < weights.Length; i++)
+            {
+                if (i == excludeIdx) weights[i] = 0f;
+                total += weights[i];
+            }
+            float pick = (float)rng.NextDouble() * total;
+            float acc = 0f;
+            for (int i = 0; i < weights.Length; i++)
+            {
+                acc += weights[i];
+                if (pick <= acc && weights[i] > 0f) return i;
+            }
+            return (excludeIdx == 0) ? 2 : 0;
+        }
+
+        private static float ComputeSlotAlpha(int age, int life, int fade)
+        {
+            if (fade <= 0) return 1f;
+            if (age < fade) return Math.Max(0f, age / (float)fade);
+            int rem = life - age;
+            if (rem < fade) return Math.Max(0f, rem / (float)fade);
+            return 1f;
+        }
+
         public void Draw(IntPtr renderSurfaceHandle, ref AimpVisualData data)
         {
             DrawToBgra(renderSurfaceHandle, _width, _height, ref data);
@@ -214,22 +433,11 @@ namespace AlchemyWallpaper.Core.Alchemy
                 if (width != _width || height != _height)
                     Resize(width, height);
 
-                uint[] result = RenderFrameInternal(ref data);
+                int frac256 = StepSimulation(ref data);
 
-                if (bgraPtr != IntPtr.Zero && result != null)
+                if (bgraPtr != IntPtr.Zero && _currSim != null && _prevSim != null)
                 {
-                    int count = _width * _height;
-                    fixed (uint* pSrc = result)
-                    {
-                        // Fast 64-bit copy loop (strict .NET 4.0 C# 5.0 + .NET 8.0 Linux compatible)
-                        ulong* src64 = (ulong*)pSrc;
-                        ulong* dst64 = (ulong*)bgraPtr.ToPointer();
-                        int pairs = count >> 1;
-                        for (int i = 0; i < pairs; i++)
-                            dst64[i] = src64[i];
-                        if ((count & 1) != 0)
-                            ((uint*)bgraPtr.ToPointer())[count - 1] = pSrc[count - 1];
-                    }
+                    WriteInterpolatedOutput(bgraPtr, frac256);
                 }
             }
         }
@@ -239,76 +447,240 @@ namespace AlchemyWallpaper.Core.Alchemy
             lock (_sync)
             {
                 if (_disposed) return null;
-                return RenderFrameInternal(ref data);
+                StepSimulation(ref data);
+                return _currSim;
             }
         }
 
-        private unsafe uint[] RenderFrameInternal(ref AimpVisualData vd)
+        // Returns temporal blend factor [0..256] between _prevSim (0) and _currSim (256).
+        private unsafe int StepSimulation(ref AimpVisualData vd)
         {
             double nowSec = _clock.Elapsed.TotalSeconds;
             double rawDt = nowSec - _lastTickSec;
             _lastTickSec = nowSec;
 
-            // If called in a tight headless loop (< 2ms between calls, e.g. --self-test / --capture-presets),
-            // advance at nominal 60 FPS so animations and trails develop authentically.
-            float dtSec;
+            // Headless tight-loop detection (< 2ms): advance exactly 1 authentic 32 Hz sim tick per call!
+            bool runTick;
+            int frac256;
             if (rawDt < 0.002)
-                dtSec = 1.0f / 60.0f;
-            else if (rawDt > 0.05)
-                dtSec = 0.05f;
-            else
-                dtSec = (float)rawDt;
-
-            float dtFrames = dtSec * 60.0f;
-
-            // Automatic timed preset cycling (classic Alchemy Random feel)
-            if (_autoCycleEnabled)
             {
-                _presetElapsedSec += dtSec;
-                if (_presetElapsedSec >= _presetPeriodSec)
-                {
-                    int next = (_presetIndex + 1) % _presets.Length;
-                    if (next == 0) _cycleVariant++;
-                    ApplyPresetInternal(next, false);
-                }
+                runTick = true;
+                _simAccumSec = 0f;
+                frac256 = 256;
             }
+            else
+            {
+                float dt = (float)rawDt;
+                if (dt > 0.06f) dt = 0.06f;
+                _simAccumSec += dt;
+                if (_simAccumSec >= SimStepSec)
+                {
+                    runTick = true;
+                    _simAccumSec -= SimStepSec;
+                    if (_simAccumSec >= SimStepSec) _simAccumSec = 0f;
+                }
+                else
+                {
+                    runTick = false;
+                }
+                frac256 = (int)((_simAccumSec / SimStepSec) * 256f + 0.5f);
+                if (frac256 < 0) frac256 = 0;
+                else if (frac256 > 256) frac256 = 256;
+            }
+
+            if (!runTick) return frac256;
 
             AlchemyAudioMetrics m = AnalyzeAudio(ref vd);
-            _palette.Update(dtFrames, m.Beat, m.BigBeat, _rng);
 
-            PresetDef def = _presets[_presetIndex];
+            // Asynchronous multi-slot scheduler (only in AutoCycle mode)
+            if (_autoCycleEnabled)
+                AdvanceAsyncScheduler();
 
-            // Fixed ~60 Hz accumulator for feedback warp+blur so 165 Hz monitors keep lush long trails
-            _feedbackAccumSec += dtSec;
-            bool runFeedback = false;
-            const float feedbackStep = 1.0f / 65.0f;
-            if (_feedbackAccumSec >= feedbackStep)
+            _bassBounce.Step(_bassBounceActive, m.BigBeat);
+
+            // 1. Run exact WMP ShiftMoveBits ONCE per 32 Hz sim tick: _currSim -> _workSim
+            _kernel.ApplyFeedback(_currSim, _workSim, _width, _height);
+
+            // 2. Draw active foreground effects (Slot 2 + independent Slot 6) ONCE onto _workSim
+            float a2 = _autoCycleEnabled ? ComputeSlotAlpha(_slot2Age, _slot2Life, _slot2Fade) : 1.0f;
+            float a6 = _slot6Active ? (_autoCycleEnabled ? ComputeSlotAlpha(_slot6Age, _slot6Life, _slot6Fade) : 1.0f) : 0.0f;
+
+            fixed (uint* pWork = _workSim)
             {
-                runFeedback = true;
-                _feedbackAccumSec -= feedbackStep;
-                if (_feedbackAccumSec > feedbackStep) _feedbackAccumSec = 0f;
+                if (a2 > 0.01f)
+                    _slot2Effects[_slot2Idx].Render(pWork, _width, _height, ref vd, ref m, a2, _rng);
+                if (_slot6Active && a6 > 0.01f)
+                    _slot6Effects[_slot6Idx].Render(pWork, _width, _height, ref vd, ref m, a6, _rng);
             }
 
-            uint[] src = _ping ? _bufB : _bufA;
-            uint[] dst;
-            if (runFeedback)
+            // 3. Zero-copy 3-buffer rotation: _prevSim <- _currSim <- _workSim <- old _prevSim
+            uint[] oldPrev = _prevSim;
+            _prevSim = _currSim;
+            _currSim = _workSim;
+            _workSim = oldPrev;
+
+            return frac256;
+        }
+
+        private void AdvanceAsyncScheduler()
+        {
+            bool nameDirty = false;
+
+            // Slot 1: Warp Kernel (with smooth 20-tick LUT morphing!)
+            _shiftTicksLeft--;
+            if (_shiftTicksLeft <= 0)
             {
-                dst = _ping ? _bufA : _bufB;
-                _kernel.ApplyFeedback(src, dst, _width, _height, def.Decay256);
-                _ping = !_ping;
-            }
-            else
-            {
-                dst = src;
+                WarpKernelParams nextKp = WarpKernelParams.CreateRandom(_rng, AlchemyKernelKind.CombShear, false);
+                _kernel.SetKernel(_width, _height, nextKp, true);
+                _shiftTicksLeft = 140 + _rng.Next(280);
+                nameDirty = true;
             }
 
-            // Draw active foreground effect directly onto dst
-            fixed (uint* pDst = dst)
+            // Slot 2: Primary Draw Effect
+            _slot2Age++;
+            if (_slot2Age >= _slot2Life)
             {
-                _effects[(int)def.Effect].Render(pDst, _width, _height, ref vd, ref m, _palette, dtFrames);
+                int exclude = _slot6Active ? _slot6Idx : -1;
+                _slot2Idx = PickWeightedEffect(_rng, exclude);
+                _slot2Effects[_slot2Idx].Randomize(_width, _height, _rng, false, 0);
+                _slot2Fade = 18 + _rng.Next(24);
+                _slot2Age = 0;
+                _slot2Life = 110 + _rng.Next(210);
+                nameDirty = true;
             }
 
-            return dst;
+            // Slot 6: Asynchronous Secondary Draw Effect
+            _slot6Age++;
+            if (_slot6Age >= _slot6Life)
+            {
+                _slot6Active = _rng.Next(100) < 70;
+                if (_slot6Active)
+                {
+                    _slot6Idx = PickWeightedEffect(_rng, _slot2Idx);
+                    _slot6Effects[_slot6Idx].Randomize(_width, _height, _rng, false, 0);
+                }
+                _slot6Fade = 20 + _rng.Next(26);
+                _slot6Age = 0;
+                _slot6Life = 100 + _rng.Next(200);
+                nameDirty = true;
+            }
+
+            // Slot 8: BassBounce Zoom Spring
+            _bassBounceTicksLeft--;
+            if (_bassBounceTicksLeft <= 0)
+            {
+                _bassBounceActive = _rng.Next(100) < 50;
+                _bassBounce.Randomize(_rng);
+                _bassBounceTicksLeft = 100 + _rng.Next(240);
+            }
+
+            if (nameDirty) UpdateDynamicDisplayName();
+        }
+
+        private unsafe void WriteInterpolatedOutput(IntPtr bgraPtr, int frac256)
+        {
+            int w = _width;
+            int h = _height;
+            int count = w * h;
+            float zoom = _bassBounce.Zoom;
+            bool useZoom = (zoom < 0.996f);
+
+            fixed (uint* pPrev = _prevSim)
+            fixed (uint* pCurr = _currSim)
+            {
+                uint* pOut = (uint*)bgraPtr.ToPointer();
+
+                if (!useZoom)
+                {
+                    if (frac256 >= 254)
+                    {
+                        ulong* src64 = (ulong*)pCurr;
+                        ulong* dst64 = (ulong*)pOut;
+                        int pairs = count >> 1;
+                        for (int i = 0; i < pairs; i++)
+                            dst64[i] = src64[i];
+                        if ((count & 1) != 0)
+                            pOut[count - 1] = pCurr[count - 1];
+                    }
+                    else if (frac256 <= 2)
+                    {
+                        ulong* src64 = (ulong*)pPrev;
+                        ulong* dst64 = (ulong*)pOut;
+                        int pairs = count >> 1;
+                        for (int i = 0; i < pairs; i++)
+                            dst64[i] = src64[i];
+                        if ((count & 1) != 0)
+                            pOut[count - 1] = pPrev[count - 1];
+                    }
+                    else
+                    {
+                        // Blazing SWAR 165 Hz temporal silk blend between _prevSim and _currSim!
+                        uint t = (uint)frac256;
+                        uint inv = 256u - t;
+                        for (int i = 0; i < count; i++)
+                        {
+                            uint a = pPrev[i];
+                            uint b = pCurr[i];
+                            uint rb = (((a & 0x00FF00FFu) * inv + (b & 0x00FF00FFu) * t) >> 8) & 0x00FF00FFu;
+                            uint g = (((a & 0x0000FF00u) * inv + (b & 0x0000FF00u) * t) >> 8) & 0x0000FF00u;
+                            pOut[i] = 0xFF000000u | rb | g;
+                        }
+                    }
+                }
+                else
+                {
+                    // Non-cumulative BassBounce sub-rect zoom crop (never mutates feedback buffer!)
+                    float srcW = w * zoom;
+                    float srcH = h * zoom;
+                    float left = (w - srcW) * 0.5f;
+                    float top = (h - srcH) * 0.5f;
+                    int stepX16 = (int)((srcW / w) * 65536f);
+                    int stepY16 = (int)((srcH / h) * 65536f);
+                    int startX16 = (int)(left * 65536f);
+                    int curY16 = (int)(top * 65536f);
+                    int maxX = w - 1;
+                    int maxY = h - 1;
+
+                    uint t = (uint)frac256;
+                    uint inv = 256u - t;
+
+                    for (int y = 0; y < h; y++)
+                    {
+                        int sy = curY16 >> 16;
+                        if (sy < 0) sy = 0; else if (sy > maxY) sy = maxY;
+                        int srcRow = sy * w;
+                        int dstRow = y * w;
+                        int curX16 = startX16;
+
+                        if (frac256 >= 254)
+                        {
+                            for (int x = 0; x < w; x++)
+                            {
+                                int sx = curX16 >> 16;
+                                if (sx < 0) sx = 0; else if (sx > maxX) sx = maxX;
+                                pOut[dstRow + x] = pCurr[srcRow + sx];
+                                curX16 += stepX16;
+                            }
+                        }
+                        else
+                        {
+                            for (int x = 0; x < w; x++)
+                            {
+                                int sx = curX16 >> 16;
+                                if (sx < 0) sx = 0; else if (sx > maxX) sx = maxX;
+                                int sIdx = srcRow + sx;
+                                uint a = pPrev[sIdx];
+                                uint b = pCurr[sIdx];
+                                uint rb = (((a & 0x00FF00FFu) * inv + (b & 0x00FF00FFu) * t) >> 8) & 0x00FF00FFu;
+                                uint g = (((a & 0x0000FF00u) * inv + (b & 0x0000FF00u) * t) >> 8) & 0x0000FF00u;
+                                pOut[dstRow + x] = 0xFF000000u | rb | g;
+                                curX16 += stepX16;
+                            }
+                        }
+                        curY16 += stepY16;
+                    }
+                }
+            }
         }
 
         private AlchemyAudioMetrics AnalyzeAudio(ref AimpVisualData vd)
@@ -320,37 +692,35 @@ namespace AlchemyWallpaper.Core.Alchemy
                 m.PeakR = Clamp01(vd.Peaks[1]);
             }
 
-            float bassSum = 0f;
-            float midSum = 0f;
-            float highSum = 0f;
             if (vd.Spectrum != null && vd.Spectrum.Length >= 768)
             {
-                // Average spectrum channel at offset 512
-                for (int i = 1; i <= 12; i++) bassSum += vd.Spectrum[512 + i];
-                for (int i = 16; i < 96; i++) midSum += vd.Spectrum[512 + i];
-                for (int i = 96; i < 200; i++) highSum += vd.Spectrum[512 + i];
-                m.Bass = Clamp01((bassSum / 12f) * 1.15f);
-                m.Mid = Clamp01((midSum / 80f) * 1.35f);
-                m.High = Clamp01((highSum / 104f) * 1.65f);
+                // Authentic WMP Alchemy bass (low bins 1..8) and mid-high spin driver
+                float bassSum = 0f;
+                for (int i = 1; i <= 8; i++) bassSum += vd.Spectrum[512 + i];
+                float midHighSum = 0f;
+                for (int i = 16; i < 160; i++) midHighSum += vd.Spectrum[512 + i];
+
+                m.Bass = Clamp01((bassSum / 8f) * 1.25f);
+                m.MidHigh = Clamp01((midHighSum / 144f) * 1.65f);
             }
 
-            m.Energy = Clamp01(0.45f * m.Bass + 0.30f * m.Mid + 0.25f * (0.5f * (m.PeakL + m.PeakR)));
+            m.Energy = Clamp01(0.55f * m.Bass + 0.25f * m.MidHigh + 0.20f * (0.5f * (m.PeakL + m.PeakR)));
 
-            // 30-frame rolling bass average for beat / bigBeat detection
+            // Authentic 30-frame rolling bass average beat & bigBeat detector (alchemy.ts:190-215)
             _bassHist[_bassHistPos] = m.Bass;
             _bassHistPos = (_bassHistPos + 1) % _bassHist.Length;
-            float histSum = 0f;
-            for (int i = 0; i < _bassHist.Length; i++) histSum += _bassHist[i];
-            float mean = histSum / _bassHist.Length;
+            float sum = 0f;
+            for (int i = 0; i < _bassHist.Length; i++) sum += _bassHist[i];
+            float mean = sum / _bassHist.Length;
 
             _framesSinceBeat++;
             _framesSinceBigBeat++;
 
-            if (_framesSinceBeat > 9 && m.Bass > 0.22f && m.Bass > mean * 1.10f)
+            if (_framesSinceBeat > 9 && m.Bass > 0.24f && m.Bass > mean * 1.08f)
             {
                 m.Beat = true;
                 _framesSinceBeat = 0;
-                if (_framesSinceBigBeat > 22 && m.Bass > 0.55f && m.Bass > mean * 1.18f)
+                if (_framesSinceBigBeat > 20 && m.Bass > 0.58f && m.Bass > mean * 1.16f)
                 {
                     m.BigBeat = true;
                     _framesSinceBigBeat = 0;
@@ -372,8 +742,9 @@ namespace AlchemyWallpaper.Core.Alchemy
             lock (_sync)
             {
                 _disposed = true;
-                _bufA = null;
-                _bufB = null;
+                _prevSim = null;
+                _currSim = null;
+                _workSim = null;
             }
         }
     }

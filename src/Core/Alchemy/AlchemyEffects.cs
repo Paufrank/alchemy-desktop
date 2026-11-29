@@ -6,16 +6,13 @@ namespace AlchemyWallpaper.Core.Alchemy
     {
         AtomBalls = 0,
         SuperStar = 1,
-        WonderWave = 2,
-        BassBounce = 3,
-        ShiftOScope = 4
+        WonderWave = 2
     }
 
     public struct AlchemyAudioMetrics
     {
         public float Bass;
-        public float Mid;
-        public float High;
+        public float MidHigh;
         public float PeakL;
         public float PeakR;
         public float Energy;
@@ -23,691 +20,757 @@ namespace AlchemyWallpaper.Core.Alchemy
         public bool BigBeat;
     }
 
-    // Fast unsafe BGRA32 drawing primitives (velvet glowing brushes, waveform ribbons, shaded Alchemy orbs).
-    // Strictly guard-banded to [2, w-3] x [2, h-3] — zero out-of-bounds memory writes across all resolutions.
+    // Authentic WMP Alchemy Pen (draw.ts:221-379):
+    // Pure lerp ink (NEVER additive), 1px core + 4-neighbor cross + exact 3x3 5-tap Blur5 (/5) in modes 2/3.
     internal static unsafe class AlchemyPen
     {
-        public static void Brush(uint* dst, int w, int h, int x, int y, uint col, int mode, int blend256)
+        // Fast exact integer /5 for sum in [0..1275]: (sum * 52429u) >> 18 == sum / 5 bit-for-bit!
+        private static void Blur5(uint* px, int w, int p)
         {
-            if (x < 2 || x >= w - 2 || y < 2 || y >= h - 2) return;
+            uint a = px[p - w];
+            uint b = px[p + w];
+            uint c = px[p - 1];
+            uint d = px[p + 1];
+            uint e = px[p];
 
-            int idx = y * w + x;
-            dst[idx] = AlchemyColor.LuminousBlend(dst[idx], col, Math.Min(256, blend256 + 48));
+            uint rSum = ((a >> 16) & 0xFFu) + ((b >> 16) & 0xFFu) + ((c >> 16) & 0xFFu) + ((d >> 16) & 0xFFu) + ((e >> 16) & 0xFFu);
+            uint gSum = ((a >> 8) & 0xFFu) + ((b >> 8) & 0xFFu) + ((c >> 8) & 0xFFu) + ((d >> 8) & 0xFFu) + ((e >> 8) & 0xFFu);
+            uint bSum = (a & 0xFFu) + (b & 0xFFu) + (c & 0xFFu) + (d & 0xFFu) + (e & 0xFFu);
 
-            int crossA = (blend256 * 175) >> 8;
-            dst[idx - 1] = AlchemyColor.LuminousBlend(dst[idx - 1], col, crossA);
-            dst[idx + 1] = AlchemyColor.LuminousBlend(dst[idx + 1], col, crossA);
-            dst[idx - w] = AlchemyColor.LuminousBlend(dst[idx - w], col, crossA);
-            dst[idx + w] = AlchemyColor.LuminousBlend(dst[idx + w], col, crossA);
-
-            if (mode >= 2)
-            {
-                int diagA = (blend256 * 105) >> 8;
-                dst[idx - w - 1] = AlchemyColor.LuminousBlend(dst[idx - w - 1], col, diagA);
-                dst[idx - w + 1] = AlchemyColor.LuminousBlend(dst[idx - w + 1], col, diagA);
-                dst[idx + w - 1] = AlchemyColor.LuminousBlend(dst[idx + w - 1], col, diagA);
-                dst[idx + w + 1] = AlchemyColor.LuminousBlend(dst[idx + w + 1], col, diagA);
-
-                if (mode >= 3)
-                {
-                    int outerA = (blend256 * 55) >> 8;
-                    dst[idx - 2] = AlchemyColor.LuminousBlend(dst[idx - 2], col, outerA);
-                    dst[idx + 2] = AlchemyColor.LuminousBlend(dst[idx + 2], col, outerA);
-                    dst[idx - w - w] = AlchemyColor.LuminousBlend(dst[idx - w - w], col, outerA);
-                    dst[idx + w + w] = AlchemyColor.LuminousBlend(dst[idx + w + w], col, outerA);
-                }
-            }
+            uint r = (rSum * 52429u) >> 18;
+            uint g = (gSum * 52429u) >> 18;
+            uint bl = (bSum * 52429u) >> 18;
+            px[p] = 0xFF000000u | (r << 16) | (g << 8) | bl;
         }
 
-        public static void DrawLine(uint* dst, int w, int h, int x0, int y0, int x1, int y1, uint colA, uint colB, int mode, int blend256)
+        // Exact WMP Pen.Brush with guard band [2, w-3] x [2, h-3] and smooth effectAlpha256 fade-in/out.
+        public static void Brush(uint* px, int w, int h, int x, int y, uint col, int mode, int blend256, int effectAlpha256)
         {
-            int dx = Math.Abs(x1 - x0);
-            int dy = Math.Abs(y1 - y0);
-            int steps = dx > dy ? dx : dy;
+            if (x < 2 || y < 2 || x >= w - 2 || y >= h - 2 || effectAlpha256 <= 0) return;
+
+            int p = y * w + x;
+            if (mode == 0)
+            {
+                // Delicate 10% gossamer veil (scaled by effectAlpha256)
+                int colWeight = (26 * effectAlpha256) >> 8;
+                px[p] = AlchemyColor.Lerp256(px[p], col, colWeight);
+                return;
+            }
+
+            if (effectAlpha256 >= 252)
+                px[p] = col | 0xFF000000u;
+            else
+                px[p] = AlchemyColor.Lerp256(px[p], col, effectAlpha256);
+
+            if (mode == 1)
+            {
+                // Crisp filament + 70% cross halo (blend=0.30 bg)
+                int colW = (179 * effectAlpha256) >> 8;
+                px[p + 1] = AlchemyColor.Lerp256(px[p + 1], col, colW);
+                px[p - 1] = AlchemyColor.Lerp256(px[p - 1], col, colW);
+                px[p + w] = AlchemyColor.Lerp256(px[p + w], col, colW);
+                px[p - w] = AlchemyColor.Lerp256(px[p - w], col, colW);
+                return;
+            }
+
+            // Mode 2 / 3: velvet neon glow (blendAmt toward bg + local 3x3 Blur5)
+            int neighborColW = ((256 - blend256) * effectAlpha256) >> 8;
+            px[p + 1] = AlchemyColor.Lerp256(px[p + 1], col, neighborColW);
+            px[p - 1] = AlchemyColor.Lerp256(px[p - 1], col, neighborColW);
+            px[p + w] = AlchemyColor.Lerp256(px[p + w], col, neighborColW);
+            px[p - w] = AlchemyColor.Lerp256(px[p - w], col, neighborColW);
+
+            // Local 3x3 5-tap Blur5 — strictly safe inside [2, w-3] x [2, h-3]
+            Blur5(px, w, p - w - 1);
+            Blur5(px, w, p - w);
+            Blur5(px, w, p - w + 1);
+            Blur5(px, w, p - 1);
+            Blur5(px, w, p);
+            Blur5(px, w, p + 1);
+            Blur5(px, w, p + w - 1);
+            Blur5(px, w, p + w);
+            Blur5(px, w, p + w + 1);
+        }
+
+        public static void DrawLine(uint* px, int w, int h, int x0, int y0, int x1, int y1, uint col, int mode, int blend256, int effectAlpha256)
+        {
+            int dx = x1 - x0;
+            int dy = y1 - y0;
+            int adx = dx < 0 ? -dx : dx;
+            int ady = dy < 0 ? -dy : dy;
+            int steps = adx > ady ? adx : ady;
             if (steps <= 0)
             {
-                Brush(dst, w, h, x0, y0, colA, mode, blend256);
+                Brush(px, w, h, x0, y0, col, mode, blend256, effectAlpha256);
                 return;
             }
             if (steps > 4096) steps = 4096;
 
             float fx = x0;
             float fy = y0;
-            float incX = (x1 - x0) / (float)steps;
-            float incY = (y1 - y0) / (float)steps;
-            float invSteps = 256f / steps;
+            float incX = dx / (float)steps;
+            float incY = dy / (float)steps;
 
-            // Step by 1px for razor-crisp ribbons
-            for (int s = 0; s <= steps; s++)
+            for (int i = 0; i <= steps; i++)
             {
-                uint c = AlchemyColor.Lerp256(colA, colB, (int)(s * invSteps));
-                Brush(dst, w, h, (int)fx, (int)fy, c, mode, blend256);
+                Brush(px, w, h, (int)(fx + 0.5f), (int)(fy + 0.5f), col, mode, blend256, effectAlpha256);
                 fx += incX;
                 fy += incY;
             }
         }
 
-        // Authentic WMP Alchemy DrawJaggedLine: audio-modulated perpendicular waveform displacement along chord
+        // Authentic WMP Pen.DrawJaggedLine (draw.ts:221-296, 326-349)
         public static void DrawJaggedLine(
-            uint* dst, int w, int h,
+            uint* px, int w, int h,
             float x0, float y0, float x1, float y1,
-            float[] waveForm, int waveOffset,
-            float amplitude, int segments, float loops,
-            bool mirrored, uint colA, uint colB, int mode, int blend256)
+            float[] waveForm, int source,
+            float amplitude, int maxSteps, int envelope, float loops,
+            bool fold, bool mirrored,
+            AlchemyColorFader rampColor, int mode, int blend256, int effectAlpha256)
         {
-            if (segments < 8) segments = 8;
-            if (segments > 256) segments = 256;
+            if (waveForm == null || waveForm.Length < 1024 || effectAlpha256 <= 0) return;
 
             float dx = x1 - x0;
             float dy = y1 - y0;
-            float len = (float)Math.Sqrt(dx * dx + dy * dy);
-            if (len < 2f) return;
+            int major = (int)Math.Max(Math.Abs(dx), Math.Abs(dy));
+            int nSeg = Math.Min(maxSteps, major + 1);
+            if (nSeg < 2) nSeg = 2;
 
-            // Unit perpendicular vector
-            float nx = -dy / len;
-            float ny = dx / len;
+            double theta = Math.Atan2(dy, dx) + Math.PI * 0.5;
+            float cosT = (float)Math.Cos(theta);
+            float sinT = (float)Math.Sin(theta);
 
-            int prevXp = 0, prevYp = 0;
-            int prevXm = 0, prevYm = 0;
-            float invSeg = 1f / segments;
+            // Configure rampColor period so it sweeps smoothly across nSeg vertices
+            int segs = Math.Max(1, rampColor.Segments);
+            rampColor.Period = Math.Max(1, nSeg / segs);
+            rampColor.Tick = 0f;
+            rampColor.Current = rampColor.From;
 
-            for (int i = 0; i <= segments; i++)
+            int hf = nSeg >> 1;
+            if (hf < 1) hf = 1;
+            float invN = 1.0f / nSeg;
+
+            int prevQx = 0, prevQy = 0;
+            int prevRx = 0, prevRy = 0;
+
+            for (int i = 0; i <= nSeg; i++)
             {
-                float t = i * invSeg;
-                float bx = x0 + dx * t;
-                float by = y0 + dy * t;
+                int j = i;
+                if (fold && i > hf)
+                    j = 2 * hf - i;
+                if (j < 0) j = 0;
 
-                // Folded symmetric waveform index (classic Alchemy symmetry)
-                float fold = t <= 0.5f ? (t * 2f) : ((1f - t) * 2f);
-                int wIdx = waveOffset + ((int)(fold * 511f) & 511);
-                float sample = waveForm[wIdx];
+                int wIdx = (int)((j * 511L) / Math.Max(1, fold ? hf : nSeg));
+                if (wIdx < 0) wIdx = 0; else if (wIdx > 511) wIdx = 511;
 
-                float env = (float)Math.Abs(Math.Sin(loops * t * Math.PI));
-                float disp = amplitude * sample * env;
+                float sample;
+                if (source == 0) sample = waveForm[wIdx];
+                else if (source == 1) sample = waveForm[512 + wIdx];
+                else sample = 0.5f * (waveForm[wIdx] + waveForm[512 + wIdx]);
 
-                int xp = (int)(bx + nx * disp);
-                int yp = (int)(by + ny * disp);
-                uint segCol = AlchemyColor.Lerp256(colA, colB, (int)(t * 256f));
+                float d = amplitude * sample;
+                if (envelope == 0)
+                    d *= (float)Math.Abs(Math.Sin(loops * (i * invN) * Math.PI));
+                else if (envelope == 1)
+                    d *= (i < hf ? i : (2 * hf - i)) / (float)hf;
+
+                float bx = x0 + dx * (i * invN);
+                float by = y0 + dy * (i * invN);
+
+                int qx = (int)Math.Round(bx + d * cosT);
+                int qy = (int)Math.Round(by + d * sinT);
+                uint col = rampColor.Current;
 
                 if (i > 0)
-                {
-                    uint prevCol = AlchemyColor.Lerp256(colA, colB, (int)((i - 1) * invSeg * 256f));
-                    DrawLine(dst, w, h, prevXp, prevYp, xp, yp, prevCol, segCol, mode, blend256);
-                }
-                prevXp = xp;
-                prevYp = yp;
+                    DrawLine(px, w, h, prevQx, prevQy, qx, qy, col, mode, blend256, effectAlpha256);
+
+                prevQx = qx;
+                prevQy = qy;
 
                 if (mirrored)
                 {
-                    int xm = (int)(bx - nx * disp);
-                    int ym = (int)(by - ny * disp);
+                    int rx = (int)Math.Round(bx - d * cosT);
+                    int ry = (int)Math.Round(by - d * sinT);
                     if (i > 0)
-                    {
-                        uint prevCol = AlchemyColor.Lerp256(colB, colA, (int)((i - 1) * invSeg * 256f));
-                        uint curCol = AlchemyColor.Lerp256(colB, colA, (int)(t * 256f));
-                        DrawLine(dst, w, h, prevXm, prevYm, xm, ym, prevCol, curCol, mode, blend256);
-                    }
-                    prevXm = xm;
-                    prevYm = ym;
+                        DrawLine(px, w, h, prevRx, prevRy, rx, ry, col, mode, blend256, effectAlpha256);
+                    prevRx = rx;
+                    prevRy = ry;
                 }
+
+                rampColor.StepDiscrete();
             }
         }
 
-        // Authentic WMP Alchemy shaded translucent glowing orb (drawBall)
-        public static void DrawShadedOrb(uint* dst, int w, int h, float cx, float cy, float radius, uint bodyCol, uint haloCol)
+        public static void DrawDiameter(
+            uint* px, int w, int h,
+            float cx, float cy, float angle, float length,
+            float[] waveForm, int source,
+            float amplitude, int maxSteps, int envelope, float loops,
+            bool fold, bool mirrored,
+            AlchemyColorFader rampColor, int mode, int blend256, int effectAlpha256)
         {
-            if (radius < 2f) return;
-            if (radius > 220f) radius = 220f;
+            float half = length * 0.5f;
+            float dx = (float)Math.Cos(angle) * half;
+            float dy = (float)Math.Sin(angle) * half;
+            DrawJaggedLine(
+                px, w, h,
+                cx - dx, cy - dy, cx + dx, cy + dy,
+                waveForm, source, amplitude, maxSteps, envelope, loops,
+                fold, mirrored, rampColor, mode, blend256, effectAlpha256);
+        }
+    }
 
-            float haloExt = Math.Max(3.2f, radius * 0.18f);
-            float outerR = radius + haloExt;
-            int minX = Math.Max(2, (int)Math.Floor(cx - outerR));
-            int maxX = Math.Min(w - 3, (int)Math.Ceiling(cx + outerR));
-            int minY = Math.Max(2, (int)Math.Floor(cy - outerR));
-            int maxY = Math.Min(h - 3, (int)Math.Ceiling(cy + outerR));
+    // Authentic WMP AtomBalls cached cos-table shaded sphere renderer (draw.ts:853-892, 978-993).
+    // Produces luminous pearl core -> smoky dark translucent glass moat -> razor-thin +-3.14px glowing rim!
+    internal sealed class BallShadeCache
+    {
+        private const int MaxRadius = 160;
+        private readonly float[][] _bodyTables = new float[MaxRadius + 1][];
+        private readonly float[][] _haloTables = new float[MaxRadius + 1][];
+
+        private void EnsureRadius(int r)
+        {
+            if (_bodyTables[r] != null) return;
+            int maxQ = r * r + (int)Math.Ceiling(3.2 * r) + 4;
+            float[] body = new float[maxQ];
+            float[] halo = new float[maxQ];
+            double invR = 1.0 / r;
+            double r2 = (double)r * r;
+
+            for (int q = 0; q < maxQ; q++)
+            {
+                double d = (r2 - q) * invR;
+                if (d >= 1.0)
+                {
+                    double dn = d * invR;
+                    body[q] = (float)Math.Cos(dn * dn * (Math.PI * 0.5));
+                }
+                else
+                {
+                    body[q] = float.NaN;
+                }
+
+                if (d > -3.14 && d < 3.14)
+                    halo[q] = (float)((Math.Cos(Math.Abs(d)) + 1.0) * 0.5);
+                else
+                    halo[q] = float.NaN;
+            }
+
+            _bodyTables[r] = body;
+            _haloTables[r] = halo;
+        }
+
+        public unsafe void DrawBall(uint* dst, int w, int h, int cx, int cy, int radius, uint bodyCol, uint haloCol, float alpha, float effectAlpha)
+        {
+            if (radius < 2 || effectAlpha <= 0.01f) return;
+            if (radius > MaxRadius) radius = MaxRadius;
+            EnsureRadius(radius);
+
+            float[] body = _bodyTables[radius];
+            float[] halo = _haloTables[radius];
+            int maxQ = body.Length;
+
+            int ext = radius + 4;
+            int minX = Math.Max(0, cx - ext);
+            int maxX = Math.Min(w - 1, cx + ext);
+            int minY = Math.Max(0, cy - ext);
+            int maxY = Math.Min(h - 1, cy + ext);
             if (minX > maxX || minY > maxY) return;
 
-            float r2 = radius * radius;
-            float invR = 1f / radius;
-            float invHalo = (float)(Math.PI / haloExt);
-
-            // Offset specular highlight (upper-left classic glass orb sheen)
-            float specX = cx - radius * 0.30f;
-            float specY = cy - radius * 0.32f;
-            float specInvR2 = 1f / Math.Max(4f, (radius * 0.38f) * (radius * 0.38f));
+            float bodyScale = alpha * 256f;
+            float haloScale = effectAlpha * 256f;
+            float effFade = 1.0f - effectAlpha; // When fading out, pull bodyCol smoothly toward bg
 
             for (int y = minY; y <= maxY; y++)
             {
-                float dy = y - cy;
-                float dy2 = dy * dy;
+                int dy = y - cy;
+                int dy2 = dy * dy;
                 int row = y * w;
 
                 for (int x = minX; x <= maxX; x++)
                 {
-                    float dx = x - cx;
-                    float dist2 = dx * dx + dy2;
+                    int dx = x - cx;
+                    int q = dx * dx + dy2;
+                    if (q >= maxQ) continue;
 
-                    // Authentic signed depth d = (r^2 - dist^2) / r
-                    float d = (r2 - dist2) * invR;
-                    if (d <= -haloExt) continue;
-
-                    uint cur = dst[row + x];
-
-                    if (d >= 0.5f)
+                    uint v = dst[row + x];
+                    float f = body[q];
+                    if (!float.IsNaN(f))
                     {
-                        float dn = d * invR;
-                        if (dn > 1f) dn = 1f;
-                        // Translucent core: brighter near rim, deeper translucent sapphire/body inside
-                        float rimFactor = (float)Math.Cos(dn * dn * (Math.PI * 0.46));
-                        int bodyAlpha = (int)(75f + 145f * rimFactor);
-                        cur = AlchemyColor.LuminousBlend(cur, bodyCol, bodyAlpha);
-
-                        // Subtle glass orb specular core
-                        float sdx = x - specX;
-                        float sdy = y - specY;
-                        float sd2 = (sdx * sdx + sdy * sdy) * specInvR2;
-                        if (sd2 < 1f)
-                        {
-                            float sp = (1f - sd2);
-                            int specA = (int)(sp * sp * 165f);
-                            cur = AlchemyColor.LuminousBlend(cur, 0xFFF2FBFFu, specA);
-                        }
+                        // Exact WMP order: lerp(bodyCol, bg, f * alpha)
+                        // Center (d=r -> f=0): bright pearl bodyCol; approaching rim (f->1): smoky dark bg!
+                        int t256 = (int)(f * bodyScale + effFade * (256f - f * bodyScale) + 0.5f);
+                        v = AlchemyColor.Lerp256(bodyCol, v, t256);
+                        dst[row + x] = v;
                     }
 
-                    // Glowing rim halo ring where |d| < haloExt
-                    float ad = Math.Abs(d);
-                    if (ad < haloExt)
+                    float g = halo[q];
+                    if (!float.IsNaN(g))
                     {
-                        float g = 0.5f * ((float)Math.Cos(ad * invHalo) + 1f);
-                        int haloA = (int)(g * 230f);
-                        cur = AlchemyColor.LuminousBlend(cur, haloCol, haloA);
+                        // Exact WMP order: lerp(v, haloCol, g) -> razor-thin glowing rim ring!
+                        int g256 = (int)(g * haloScale + 0.5f);
+                        dst[row + x] = AlchemyColor.Lerp256(v, haloCol, g256);
                     }
-
-                    dst[row + x] = cur | 0xFF000000u;
                 }
             }
         }
     }
 
-    // Base interface for pure-C# foreground audio-reactive effects.
-    internal interface IAlchemyEffect
+    internal interface IAlchemyDrawEffect
     {
-        void Reset(int width, int height, Random rng);
-        unsafe void Render(uint* dst, int width, int height, ref AimpVisualData vd, ref AlchemyAudioMetrics m, AlchemyPalette palette, float dtFrames);
+        AlchemyEffectKind Kind { get; }
+        string DisplayName { get; }
+        void Randomize(int width, int height, Random rng, bool useShowcaseColors, int showcaseIndex);
+        unsafe void Render(uint* dst, int width, int height, ref AimpVisualData vd, ref AlchemyAudioMetrics m, float effectAlpha, Random rng);
     }
 
-    // 1. AtomBalls: Bouncing point-reflected luminous glass orbs connected by stereo waveform lightning!
-    internal sealed class AtomBallsEffect : IAlchemyEffect
+    // 1. Authentic WMP AtomBalls (draw.ts:738-971):
+    // ONE point-reflected translucent pearl orb pair + razor-thin halo + 5-frame beat lightning bolt!
+    internal sealed class AtomBallsEffect : IAlchemyDrawEffect
     {
-        private float _x1, _y1, _vx1, _vy1;
-        private float _x2, _y2, _vx2, _vy2;
-        private float _radius1;
-        private float _radius2;
-        private float _flashFrames;
+        private readonly BallShadeCache _ballCache;
+        private readonly AlchemyColorFader _colorA;
+        private readonly AlchemyColorFader _colorB;
+        private readonly AlchemyColorFader _ramp = new AlchemyColorFader(0xFFFFFFFFu, 0xFFFFFFFFu, 10);
+
+        private float _x, _y, _vx, _vy;
+        private float _baseR;
+        private float _radius;
+        private float _springV;
+        private float _damping;
+        private int _flashFrames;
         private bool _invertColors;
-        private float _phase;
-        private Random _rng = new Random(1337);
+        private int _boltSegments;
 
-        public void Reset(int width, int height, Random rng)
+        public AlchemyEffectKind Kind { get { return AlchemyEffectKind.AtomBalls; } }
+        public string DisplayName { get { return "Atom Balls"; } }
+
+        public AtomBallsEffect(BallShadeCache ballCache, Random rng)
         {
-            _rng = rng;
-            _x1 = width * (0.24f + (float)rng.NextDouble() * 0.16f);
-            _y1 = height * (0.28f + (float)rng.NextDouble() * 0.20f);
-            _vx1 = (width * 0.0055f) * (rng.Next(2) == 0 ? 1f : -1f);
-            _vy1 = (height * 0.0062f) * (rng.Next(2) == 0 ? 1f : -1f);
-
-            _x2 = width * (0.34f + (float)rng.NextDouble() * 0.16f);
-            _y2 = height * (0.62f + (float)rng.NextDouble() * 0.16f);
-            _vx2 = (width * 0.0042f) * (rng.Next(2) == 0 ? 1f : -1f);
-            _vy2 = (height * 0.0050f) * (rng.Next(2) == 0 ? 1f : -1f);
-
-            _radius1 = height * 0.075f;
-            _radius2 = height * 0.050f;
-            _flashFrames = 0f;
-            _invertColors = false;
-            _phase = 0f;
+            _ballCache = ballCache;
+            _colorA = new AlchemyColorFader(50, rng);
+            _colorB = new AlchemyColorFader(50, rng);
+            Randomize(960, 540, rng, false, 0);
         }
 
-        public unsafe void Render(uint* dst, int width, int height, ref AimpVisualData vd, ref AlchemyAudioMetrics m, AlchemyPalette palette, float dtFrames)
+        public void Randomize(int width, int height, Random rng, bool useShowcaseColors, int showcaseIndex)
         {
-            _phase += 0.045f * dtFrames;
+            float resScale = Math.Max(0.85f, height / 420.0f);
+            _x = width * (0.16f + (float)rng.NextDouble() * 0.24f);
+            _y = height * (0.20f + (float)rng.NextDouble() * 0.60f);
+            _vx = ((float)rng.NextDouble() * 4.5f + 2.0f) * resScale * (rng.Next(2) == 0 ? 1f : -1f);
+            _vy = ((float)rng.NextDouble() * 4.5f + 2.0f) * resScale * (rng.Next(2) == 0 ? 1f : -1f);
 
-            float padX = width * 0.10f;
-            float padY = height * 0.12f;
-            float kickScale = width * 0.0045f;
+            // Authentic compact WMP radius (9..30 scaled gently by resolution -> ~12..36px at 540p)
+            _baseR = (9f + (float)rng.NextDouble() * 18f) * resScale;
+            _radius = _baseR;
+            _springV = 0f;
+            _damping = 0.55f + (float)rng.NextDouble() * 0.32f;
+            _flashFrames = 0;
+            _invertColors = false;
+            _boltSegments = 1 + rng.Next(5);
 
-            // Bass-driven kicks with gentle orbital drift + friction
-            float energyDrive = 0.25f + m.Bass * 1.15f;
-            _vx1 += ((float)Math.Cos(_phase * 1.17f) * 0.45f + (m.Beat ? ((float)_rng.NextDouble() - 0.5f) * 2.2f : 0f)) * kickScale * energyDrive * dtFrames;
-            _vy1 += ((float)Math.Sin(_phase * 0.89f) * 0.45f + (m.Beat ? ((float)_rng.NextDouble() - 0.5f) * 2.2f : 0f)) * kickScale * energyDrive * dtFrames;
+            if (useShowcaseColors)
+            {
+                uint cA, cB;
+                AlchemyColor.GetShowcaseColors(showcaseIndex, out cA, out cB);
+                _colorA.Reset(cA, AlchemyColor.RandomRgb(rng), 60, 1, rng);
+                _colorB.Reset(cB, AlchemyColor.RandomRgb(rng), 75, 1, rng);
+            }
+            else
+            {
+                _colorA.Reset(AlchemyColor.RandomRgb(rng), AlchemyColor.RandomRgb(rng), 45 + rng.Next(55), 1, rng);
+                _colorB.Reset(AlchemyColor.RandomRgb(rng), AlchemyColor.RandomRgb(rng), 45 + rng.Next(55), 1, rng);
+            }
+        }
 
-            _vx2 += ((float)Math.Sin(_phase * 0.73f) * 0.40f) * kickScale * energyDrive * dtFrames;
-            _vy2 += ((float)Math.Cos(_phase * 1.31f) * 0.40f) * kickScale * energyDrive * dtFrames;
+        public unsafe void Render(uint* dst, int width, int height, ref AimpVisualData vd, ref AlchemyAudioMetrics m, float effectAlpha, Random rng)
+        {
+            if (effectAlpha <= 0.01f) return;
 
-            float damp = (float)Math.Pow(0.965, dtFrames);
-            _vx1 *= damp; _vy1 *= damp;
-            _vx2 *= damp; _vy2 *= damp;
+            float resScale = Math.Max(0.85f, height / 420.0f);
+            float bass = Math.Max(0.15f, m.Bass);
 
-            // Clamp velocity so orbs glide gracefully
-            float maxV = width * 0.015f;
-            _vx1 = Clamp(_vx1, -maxV, maxV);
-            _vy1 = Clamp(_vy1, -maxV, maxV);
-            _vx2 = Clamp(_vx2, -maxV, maxV);
-            _vy2 = Clamp(_vy2, -maxV, maxV);
+            // Authentic WMP friction = 0.8 + random bass kick on non-bounce frames
+            _vx *= 0.86f;
+            _vy *= 0.86f;
 
-            _x1 += _vx1 * dtFrames;
-            _y1 += _vy1 * dtFrames;
-            _x2 += _vx2 * dtFrames;
-            _y2 += _vy2 * dtFrames;
+            float kick = (1.6f + bass * 4.2f) * resScale;
+            bool bouncedX = false;
+            bool bouncedY = false;
 
-            Bounce(ref _x1, ref _vx1, padX, width - padX);
-            Bounce(ref _y1, ref _vy1, padY, height - padY);
-            Bounce(ref _x2, ref _vx2, padX, width - padX);
-            Bounce(ref _y2, ref _vy2, padY, height - padY);
+            _x += _vx;
+            _y += _vy;
+
+            float margin = Math.Max(14f, _baseR * 1.1f);
+            if (_x < margin) { _x = margin; _vx = Math.Abs(_vx) + kick * 0.4f; bouncedX = true; }
+            else if (_x > width - margin) { _x = width - margin; _vx = -Math.Abs(_vx) - kick * 0.4f; bouncedX = true; }
+
+            if (_y < margin) { _y = margin; _vy = Math.Abs(_vy) + kick * 0.4f; bouncedY = true; }
+            else if (_y > height - margin) { _y = height - margin; _vy = -Math.Abs(_vy) - kick * 0.4f; bouncedY = true; }
+
+            if (!bouncedX) _vx += (rng.Next(2) == 0 ? 1f : -1f) * kick * 0.65f;
+            if (!bouncedY) _vy += (rng.Next(2) == 0 ? 1f : -1f) * kick * 0.65f;
+
+            float maxV = 12f * resScale;
+            if (_vx > maxV) _vx = maxV; else if (_vx < -maxV) _vx = -maxV;
+            if (_vy > maxV) _vy = maxV; else if (_vy < -maxV) _vy = -maxV;
+
+            // Spring-damper radius driven by bass
+            _springV += (_baseR - _radius) * 0.45f;
+            _springV = (0.8f * bass * resScale + _springV) * _damping;
+            _radius += _springV;
+            if (_radius < 6f) _radius = 6f;
+            else if (_radius > _baseR * 1.9f) _radius = _baseR * 1.9f;
+
+            int rBase = Math.Max(5, (int)Math.Round(_radius * Math.Max(0.45f, 0.45f + bass * 0.55f)));
+            float alpha = Math.Max(0.42f, Math.Min(1.0f, bass));
 
             if (m.Beat)
             {
-                _flashFrames = 6.0f;
-                if (m.BigBeat) _invertColors = !_invertColors;
-            }
-            else if (_flashFrames > 0f)
-            {
-                _flashFrames = Math.Max(0f, _flashFrames - dtFrames);
+                _flashFrames = 5;
+                _invertColors = !_invertColors;
+                alpha = 0.42f;
             }
 
-            float targetR1 = height * (0.055f + 0.068f * m.Bass + (_flashFrames > 0f ? 0.028f * (_flashFrames / 6f) : 0f));
-            float targetR2 = height * (0.036f + 0.045f * m.Mid);
-            float spring = Math.Min(1f, 0.22f * dtFrames);
-            _radius1 += (targetR1 - _radius1) * spring;
-            _radius2 += (targetR2 - _radius2) * spring;
+            _colorA.Step(1.0f, rng);
+            _colorB.Step(1.0f, rng);
 
-            float mx1 = width - _x1;
-            float my1 = height - _y1;
-            float mx2 = width - _x2;
-            float my2 = height - _y2;
+            uint bodyCol = _invertColors ? AlchemyColor.InvertRgb(_colorA.Current) : _colorA.Current;
+            uint haloCol = _colorB.Current;
 
-            uint cA = _invertColors ? palette.ColorB : palette.ColorA;
-            uint cB = _invertColors ? palette.ColorA : palette.ColorB;
-            uint cAcc = palette.AccentColor;
+            int bx = (int)Math.Round(_x);
+            int by = (int)Math.Round(_y);
+            int mx = width - 1 - bx;
+            int my = height - 1 - by;
 
-            // Connecting stereo waveform lightning bolts between mirrored orbs
-            float amp1 = height * (0.065f + 0.095f * (m.Energy + (_flashFrames > 0f ? 0.35f : 0f)));
-            AlchemyPen.DrawJaggedLine(dst, width, height, _x1, _y1, mx1, my1, vd.WaveForm, 0, amp1, 64, 2f, true, cA, cB, 2, 185);
-
-            // Secondary orbital ribbon linking pair 2
-            float amp2 = height * (0.045f + 0.065f * m.Mid);
-            AlchemyPen.DrawJaggedLine(dst, width, height, _x2, _y2, mx2, my2, vd.WaveForm, 512, amp2, 48, 3f, false, cB, cAcc, 1, 165);
-
-            // Cross lightning flash on beat!
-            if (_flashFrames > 0.5f)
+            // Authentic WMP: waveform lightning bolt fires ONLY during the 5 flash frames on beat!
+            if (_flashFrames > 0)
             {
-                AlchemyPen.DrawJaggedLine(dst, width, height, _x1, _y1, _x2, _y2, vd.WaveForm, 0, amp2 * 0.9f, 36, 2f, false, 0xFFE8FAFFu, cAcc, 1, 210);
-                AlchemyPen.DrawJaggedLine(dst, width, height, mx1, my1, mx2, my2, vd.WaveForm, 512, amp2 * 0.9f, 36, 2f, false, 0xFFE8FAFFu, cA, 1, 210);
-            }
-
-            // Classic WMP Alchemy shaded glowing twin orbs
-            AlchemyPen.DrawShadedOrb(dst, width, height, _x1, _y1, _radius1, cA, cB);
-            AlchemyPen.DrawShadedOrb(dst, width, height, mx1, my1, _radius1, cB, cA);
-            AlchemyPen.DrawShadedOrb(dst, width, height, _x2, _y2, _radius2, cAcc, cA);
-            AlchemyPen.DrawShadedOrb(dst, width, height, mx2, my2, _radius2, cB, cAcc);
-        }
-
-        private static void Bounce(ref float pos, ref float vel, float min, float max)
-        {
-            if (pos < min) { pos = min; vel = Math.Abs(vel) * 0.92f + 0.5f; }
-            else if (pos > max) { pos = max; vel = -Math.Abs(vel) * 0.92f - 0.5f; }
-        }
-
-        private static float Clamp(float v, float min, float max) { return v < min ? min : (v > max ? max : v); }
-    }
-
-    // 2. SuperStar: Layered rotating star polygons driven by bass radius + mid-high spin + jagged waveform edges!
-    internal sealed class SuperStarEffect : IAlchemyEffect
-    {
-        private float _angleOuter;
-        private float _angleInner;
-        private float _smoothR;
-        private int _points;
-        private int _stepK;
-
-        public void Reset(int width, int height, Random rng)
-        {
-            _angleOuter = (float)(rng.NextDouble() * Math.PI * 2.0);
-            _angleInner = -_angleOuter * 0.5f;
-            _smoothR = height * 0.30f;
-
-            // Classic coprime star configurations: 5/2, 7/3, 7/4, 9/4, 11/5
-            int[] choices = new int[] { 5, 7, 9, 11 };
-            _points = choices[rng.Next(choices.Length)];
-            _stepK = (_points >> 1) + 1;
-            if (_points == 10 || _points == 14) _stepK++;
-        }
-
-        public unsafe void Render(uint* dst, int width, int height, ref AimpVisualData vd, ref AlchemyAudioMetrics m, AlchemyPalette palette, float dtFrames)
-        {
-            float cx = width * 0.5f;
-            float cy = height * 0.5f;
-            float minDim = Math.Min(width, height);
-
-            // Spin accelerated by mid-high frequency energy
-            _angleOuter += (0.011f + m.Mid * 0.030f + m.High * 0.022f) * dtFrames;
-            _angleInner -= (0.016f + m.Bass * 0.026f) * dtFrames;
-
-            if (m.BigBeat)
-            {
-                int[] choices = new int[] { 5, 7, 8, 9, 11 };
-                _points = choices[(_points + 1) % choices.Length];
-                _stepK = (_points == 8) ? 3 : ((_points >> 1) + 1);
-            }
-
-            float targetR = minDim * (0.24f + 0.22f * m.Bass + 0.08f * m.PeakL);
-            _smoothR += (targetR - _smoothR) * Math.Min(1f, 0.24f * dtFrames);
-
-            uint cA = palette.ColorA;
-            uint cB = palette.ColorB;
-            uint cAcc = palette.AccentColor;
-
-            // Primary outer star polygon with jagged velvet waveform chords
-            float stepAng = (float)(Math.PI * 2.0 / _points) * _stepK;
-            float amp = minDim * (0.045f + 0.065f * m.Energy);
-
-            float prevX = cx + (float)Math.Cos(_angleOuter) * _smoothR;
-            float prevY = cy + (float)Math.Sin(_angleOuter) * _smoothR;
-
-            for (int i = 1; i <= _points; i++)
-            {
-                float a = _angleOuter + stepAng * i;
-                int specIdx = (i * 19) & 255;
-                float rMod = _smoothR * (0.90f + 0.24f * vd.Spectrum[512 + specIdx]);
-                float nx = cx + (float)Math.Cos(a) * rMod;
-                float ny = cy + (float)Math.Sin(a) * rMod;
-
-                uint col1 = palette.Sample((i - 1) / (float)_points);
-                uint col2 = palette.Sample(i / (float)_points);
-                AlchemyPen.DrawJaggedLine(dst, width, height, prevX, prevY, nx, ny, vd.WaveForm, (i & 1) == 0 ? 0 : 512, amp, 32, 2f, false, col1, col2, 3, 195);
-
-                // Luminous star tip node
-                AlchemyPen.DrawShadedOrb(dst, width, height, nx, ny, minDim * (0.016f + 0.012f * m.Bass), col2, cAcc);
-
-                prevX = nx;
-                prevY = ny;
-            }
-
-            // Secondary counter-rotating inner star
-            int innerPts = 5;
-            float innerR = _smoothR * 0.54f;
-            float innerStep = (float)(Math.PI * 2.0 / innerPts) * 2f;
-            float ix0 = cx + (float)Math.Cos(_angleInner) * innerR;
-            float iy0 = cy + (float)Math.Sin(_angleInner) * innerR;
-            for (int i = 1; i <= innerPts; i++)
-            {
-                float a = _angleInner + innerStep * i;
-                float ix1 = cx + (float)Math.Cos(a) * innerR;
-                float iy1 = cy + (float)Math.Sin(a) * innerR;
-                AlchemyPen.DrawJaggedLine(dst, width, height, ix0, iy0, ix1, iy1, vd.WaveForm, 512, amp * 0.65f, 24, 1f, false, cB, cAcc, 2, 175);
-                ix0 = ix1;
-                iy0 = iy1;
-            }
-
-            // Glowing central plasma core
-            AlchemyPen.DrawShadedOrb(dst, width, height, cx, cy, minDim * (0.032f + 0.036f * m.Bass), cA, cAcc);
-        }
-    }
-
-    // 3. WonderWave: Iconic full-canvas rotating mirrored stereo oscilloscope ribbons (WMP 9 intended full amplitude!)
-    internal sealed class WonderWaveEffect : IAlchemyEffect
-    {
-        private float _angleA;
-        private float _angleB;
-        private float _loops;
-
-        public void Reset(int width, int height, Random rng)
-        {
-            _angleA = (float)(rng.NextDouble() * Math.PI);
-            _angleB = _angleA + (float)(Math.PI * 0.5);
-            _loops = 2.0f + rng.Next(2);
-        }
-
-        public unsafe void Render(uint* dst, int width, int height, ref AimpVisualData vd, ref AlchemyAudioMetrics m, AlchemyPalette palette, float dtFrames)
-        {
-            float cx = width * 0.5f;
-            float cy = height * 0.5f;
-            float diagHalf = (float)Math.Sqrt(cx * cx + cy * cy) * 0.94f;
-
-            // Classic WonderWave spin proportional to bass^2 + smooth baseline glide
-            float spinA = (0.008f + m.Bass * m.Bass * 0.045f + m.Mid * 0.012f) * dtFrames;
-            float spinB = -(0.006f + m.Mid * m.Mid * 0.035f + m.High * 0.014f) * dtFrames;
-            _angleA += spinA;
-            _angleB += spinB;
-
-            if (m.BigBeat)
-                _loops = (_loops >= 3.5f) ? 2.0f : (_loops + 1.0f);
-
-            float cosA = (float)Math.Cos(_angleA);
-            float sinA = (float)Math.Sin(_angleA);
-            float ax0 = cx - cosA * diagHalf;
-            float ay0 = cy - sinA * diagHalf;
-            float ax1 = cx + cosA * diagHalf;
-            float ay1 = cy + sinA * diagHalf;
-
-            float ampPrimary = height * (0.14f + 0.16f * m.Energy);
-            AlchemyPen.DrawJaggedLine(dst, width, height, ax0, ay0, ax1, ay1, vd.WaveForm, 0, ampPrimary, 96, _loops, true, palette.ColorA, palette.ColorB, 3, 200);
-
-            // CrossLine orthogonal / counter-rotating stereo right-channel ribbon
-            float cosB = (float)Math.Cos(_angleB);
-            float sinB = (float)Math.Sin(_angleB);
-            float bx0 = cx - cosB * (diagHalf * 0.86f);
-            float by0 = cy - sinB * (diagHalf * 0.86f);
-            float bx1 = cx + cosB * (diagHalf * 0.86f);
-            float by1 = cy + sinB * (diagHalf * 0.86f);
-
-            float ampSecondary = height * (0.10f + 0.12f * m.Mid);
-            AlchemyPen.DrawJaggedLine(dst, width, height, bx0, by0, bx1, by1, vd.WaveForm, 512, ampSecondary, 72, Math.Max(1f, _loops - 1f), true, palette.ColorB, palette.AccentColor, 2, 175);
-
-            // Soft luminous node where the two chords cross
-            float coreR = Math.Min(width, height) * (0.024f + 0.032f * m.Bass);
-            AlchemyPen.DrawShadedOrb(dst, width, height, cx, cy, coreR, palette.ColorA, palette.AccentColor);
-        }
-    }
-
-    // 4. BassBounce: Expanding beat-triggered concentric energy rings + radial spectrum plasma spikes
-    internal sealed class BassBounceEffect : IAlchemyEffect
-    {
-        private const int MaxRings = 6;
-        private readonly float[] _ringR = new float[MaxRings];
-        private readonly float[] _ringAlpha = new float[MaxRings];
-        private readonly uint[] _ringCol = new uint[MaxRings];
-        private int _nextRing;
-        private float _zoomPulse;
-        private float _spin;
-        private float _spawnCooldown;
-
-        public void Reset(int width, int height, Random rng)
-        {
-            for (int i = 0; i < MaxRings; i++)
-            {
-                _ringR[i] = 0f;
-                _ringAlpha[i] = 0f;
-                _ringCol[i] = 0xFF40D0FFu;
-            }
-            _nextRing = 0;
-            _zoomPulse = 0.25f;
-            _spin = 0f;
-            _spawnCooldown = 0f;
-        }
-
-        public unsafe void Render(uint* dst, int width, int height, ref AimpVisualData vd, ref AlchemyAudioMetrics m, AlchemyPalette palette, float dtFrames)
-        {
-            float cx = width * 0.5f;
-            float cy = height * 0.5f;
-            float minDim = Math.Min(width, height);
-            float maxRingR = (float)Math.Sqrt(cx * cx + cy * cy) * 0.92f;
-
-            _spin += (0.012f + m.Mid * 0.025f) * dtFrames;
-            if (_spawnCooldown > 0f) _spawnCooldown -= dtFrames;
-
-            if (m.Beat || _spawnCooldown <= 0f)
-            {
-                _ringR[_nextRing] = minDim * 0.06f;
-                _ringAlpha[_nextRing] = m.BigBeat ? 1.0f : 0.82f;
-                _ringCol[_nextRing] = (_nextRing & 1) == 0 ? palette.ColorA : palette.ColorB;
-                _nextRing = (_nextRing + 1) % MaxRings;
-                _spawnCooldown = m.Beat ? 12f : 26f;
-            }
-
-            if (m.BigBeat) _zoomPulse = 1.0f;
-            else _zoomPulse *= (float)Math.Pow(0.92, dtFrames);
-
-            // 1. Expanding concentric audio-rippled rings
-            float ringSpeed = minDim * (0.0085f + 0.0065f * m.Bass);
-            for (int rIdx = 0; rIdx < MaxRings; rIdx++)
-            {
-                if (_ringAlpha[rIdx] <= 0.02f) continue;
-
-                _ringR[rIdx] += ringSpeed * dtFrames;
-                _ringAlpha[rIdx] *= (float)Math.Pow(0.972, dtFrames);
-                if (_ringR[rIdx] > maxRingR)
-                {
-                    _ringAlpha[rIdx] = 0f;
-                    continue;
-                }
-
-                float rad = _ringR[rIdx];
-                int segs = 72;
-                int blend = (int)(_ringAlpha[rIdx] * 215f);
-                uint colRing = _ringCol[rIdx];
-                uint colRim = palette.AccentColor;
-                float waveAmp = minDim * (0.022f + 0.032f * m.Energy);
-
-                int prevX = 0, prevY = 0;
-                for (int s = 0; s <= segs; s++)
-                {
-                    float t = s / (float)segs;
-                    float ang = t * (float)(Math.PI * 2.0) + _spin * ((rIdx & 1) == 0 ? 1f : -1f);
-                    float wVal = vd.WaveForm[(s * 7) & 511];
-                    float rr = rad + wVal * waveAmp;
-                    int px = (int)(cx + Math.Cos(ang) * rr);
-                    int py = (int)(cy + Math.Sin(ang) * rr);
-                    if (s > 0)
-                    {
-                        uint c1 = AlchemyColor.Lerp256(colRing, colRim, (int)(Math.Abs(Math.Sin(t * Math.PI * 2.0)) * 180f));
-                        AlchemyPen.DrawLine(dst, width, height, prevX, prevY, px, py, colRing, c1, 2, blend);
-                    }
-                    prevX = px;
-                    prevY = py;
-                }
-            }
-
-            // 2. Radial spectrum flower spikes around pulsing core
-            int spokes = 48;
-            float baseR = minDim * (0.12f + 0.07f * m.Bass + 0.05f * _zoomPulse);
-            float maxSpike = minDim * (0.24f + 0.12f * m.Energy);
-            for (int i = 0; i < spokes; i++)
-            {
-                float t = i / (float)spokes;
-                float ang = t * (float)(Math.PI * 2.0) + _spin;
-                int bin = (i * 3) & 255;
-                float mag = vd.Spectrum[512 + bin];
-                float r0 = baseR * 0.85f;
-                float r1 = baseR + mag * maxSpike;
-
-                float cs = (float)Math.Cos(ang);
-                float sn = (float)Math.Sin(ang);
-                uint cTip = palette.Sample((float)Math.Abs(Math.Sin(t * Math.PI * 2.0 + _spin)));
-                AlchemyPen.DrawLine(
+                _ramp.Reset(bodyCol, haloCol, 1, _boltSegments, rng);
+                int boltAlpha = (int)(effectAlpha * 256f * (_flashFrames / 5.0f));
+                AlchemyPen.DrawJaggedLine(
                     dst, width, height,
-                    (int)(cx + cs * r0), (int)(cy + sn * r0),
-                    (int)(cx + cs * r1), (int)(cy + sn * r1),
-                    palette.ColorA, cTip, 2, 190);
+                    bx, by, mx, my,
+                    vd.WaveForm, 2,
+                    46f * resScale, 420, 0, 2f,
+                    true, false,
+                    _ramp, 1, 77, boltAlpha);
             }
 
-            // 3. Central pulsing bass orb
-            AlchemyPen.DrawShadedOrb(dst, width, height, cx, cy, baseR * 0.72f, palette.ColorB, palette.AccentColor);
+            int r1 = _flashFrames > 0 ? (int)Math.Round(rBase * (1.0f + _flashFrames / 4.5f)) : rBase;
+            _ballCache.DrawBall(dst, width, height, bx, by, r1, bodyCol, haloCol, alpha, effectAlpha);
+            _ballCache.DrawBall(dst, width, height, mx, my, rBase, bodyCol, haloCol, alpha, effectAlpha);
+
+            if (_flashFrames > 0) _flashFrames--;
         }
     }
 
-    // 5. ShiftOScope: Dual-channel stereo Lissajous / phase oscilloscope trails with bright glowing nodes!
-    internal sealed class ShiftOScopeEffect : IAlchemyEffect
+    // 2. Authentic WMP SuperStar (draw.ts:525-613):
+    // Pure coprime {n/k} star polygon chords via velvet Pen.DrawJaggedLine (ZERO tip balls, ZERO center ball!).
+    internal sealed class SuperStarEffect : IAlchemyDrawEffect
     {
-        private float _rotPhase;
-        private float _nodeTravel;
+        private readonly AlchemyColorFader _colorA;
+        private readonly AlchemyColorFader _colorB;
+        private readonly AlchemyColorFader _ramp = new AlchemyColorFader(0xFFFFFFFFu, 0xFFFFFFFFu, 10);
 
-        public void Reset(int width, int height, Random rng)
+        private float _scale;
+        private int _divisions;
+        private int _stepK;
+        private float _maxSpin;
+        private float _angle;
+        private float _smoothR;
+        private int _waveformSource;
+
+        public AlchemyEffectKind Kind { get { return AlchemyEffectKind.SuperStar; } }
+        public string DisplayName { get { return "Super Star"; } }
+
+        public SuperStarEffect(Random rng)
         {
-            _rotPhase = (float)(rng.NextDouble() * Math.PI * 2.0);
-            _nodeTravel = 0f;
+            _colorA = new AlchemyColorFader(90, rng);
+            _colorB = new AlchemyColorFader(90, rng);
+            Randomize(960, 540, rng, false, 0);
         }
 
-        public unsafe void Render(uint* dst, int width, int height, ref AimpVisualData vd, ref AlchemyAudioMetrics m, AlchemyPalette palette, float dtFrames)
+        public void Randomize(int width, int height, Random rng, bool useShowcaseColors, int showcaseIndex)
         {
+            _scale = 0.42f + (float)rng.NextDouble() * 0.48f;
+            int r = rng.Next(12);
+            int n = r + 3;
+            if (n == 5 || n == 6) n += (rng.Next(3) == 0 ? 15 : 2);
+            _divisions = n;
+            _stepK = (n >> 1) + 1;
+            if (n == 10 || n == 14) _stepK++;
+
+            _maxSpin = ((float)rng.NextDouble() * 2f - 1f) * 0.14f;
+            if (Math.Abs(_maxSpin) < 0.03f) _maxSpin = (_maxSpin >= 0f ? 0.045f : -0.045f);
+            _angle = (float)(rng.NextDouble() * Math.PI * 2.0);
+            _smoothR = height * 0.28f;
+            _waveformSource = rng.Next(3);
+
+            if (useShowcaseColors)
+            {
+                uint cA, cB;
+                AlchemyColor.GetShowcaseColors(showcaseIndex, out cA, out cB);
+                _colorA.Reset(cA, AlchemyColor.RandomRgb(rng), 80, 1, rng);
+                _colorB.Reset(cB, AlchemyColor.RandomRgb(rng), 95, 1, rng);
+            }
+            else
+            {
+                _colorA.Reset(AlchemyColor.RandomRgb(rng), AlchemyColor.RandomRgb(rng), 65 + rng.Next(75), 1, rng);
+                _colorB.Reset(AlchemyColor.RandomRgb(rng), AlchemyColor.RandomRgb(rng), 65 + rng.Next(75), 1, rng);
+            }
+        }
+
+        public void SetStarShape(int divisions, float scale)
+        {
+            _divisions = divisions;
+            _stepK = (divisions >> 1) + 1;
+            if (divisions == 10 || divisions == 14) _stepK++;
+            _scale = scale;
+        }
+
+        public unsafe void Render(uint* dst, int width, int height, ref AimpVisualData vd, ref AlchemyAudioMetrics m, float effectAlpha, Random rng)
+        {
+            if (effectAlpha <= 0.01f) return;
+
             float cx = width * 0.5f;
             float cy = height * 0.5f;
-            float scaleX = width * (0.34f + 0.08f * m.Bass);
-            float scaleY = height * (0.38f + 0.08f * m.Bass);
+            float resScale = Math.Max(0.7f, height / 480.0f);
 
-            _rotPhase += (0.015f + m.Mid * 0.025f) * dtFrames;
-            _nodeTravel += 0.022f * dtFrames;
+            float targetR = Math.Max(0.22f, m.Bass) * (height * 0.48f) * _scale;
+            _smoothR += (targetR - _smoothR) * 0.28f;
 
-            float cosP = (float)Math.Cos(_rotPhase);
-            float sinP = (float)Math.Sin(_rotPhase);
+            _angle += (0.16f + m.MidHigh) * _maxSpin;
+            if (_angle > Math.PI * 2.0) _angle -= (float)(Math.PI * 2.0);
+            else if (_angle < 0f) _angle += (float)(Math.PI * 2.0);
 
-            // Primary Lissajous stereo phase curve (WaveForm L vs R, smoothly rotated)
-            const int samples = 160;
-            const int step = 3; // 160 * 3 = 480 samples spanning the 512-pt buffer
-            int prevX = 0, prevY = 0;
+            _colorA.Step(1.0f, rng);
+            _colorB.Step(1.0f, rng);
 
-            float peakNodeX = cx, peakNodeY = cy;
-            float maxDist2 = -1f;
+            float stepAng = (float)((Math.PI * 2.0 / _divisions) * _stepK);
+            float amp = 36f * resScale;
+            int effA = (int)(effectAlpha * 256f);
 
-            for (int i = 0; i < samples; i++)
+            float x0 = cx + (float)Math.Cos(_angle) * _smoothR;
+            float y0 = cy + (float)Math.Sin(_angle) * _smoothR;
+
+            for (int i = 1; i <= _divisions; i++)
             {
-                int idx = (i * step) & 511;
-                float wl = vd.WaveForm[idx];
-                float wr = vd.WaveForm[512 + idx];
+                float a = _angle + stepAng * i;
+                float x1 = cx + (float)Math.Cos(a) * _smoothR;
+                float y1 = cy + (float)Math.Sin(a) * _smoothR;
 
-                // Blend pure stereo X/Y with subtle circular harmonic carrier so even mono audio draws hypnotic loops!
-                float carrierAng = (i / (float)samples) * (float)(Math.PI * 2.0) + _rotPhase * 0.7f;
-                float u = wl * 0.78f + (float)Math.Cos(carrierAng * 2f) * (0.24f + 0.16f * m.Energy);
-                float v = wr * 0.78f + (float)Math.Sin(carrierAng * 3f) * (0.24f + 0.16f * m.Energy);
+                _ramp.Reset(_colorA.Current, _colorB.Current, 1, 3, rng);
+                AlchemyPen.DrawJaggedLine(
+                    dst, width, height,
+                    x0, y0, x1, y1,
+                    vd.WaveForm, _waveformSource,
+                    amp, 50, 0, 2f,
+                    true, false,
+                    _ramp, 3, 128, effA);
 
-                // Rotate in phase plane
-                float rx = u * cosP - v * sinP;
-                float ry = u * sinP + v * cosP;
+                x0 = x1;
+                y0 = y1;
+            }
+        }
+    }
 
-                int px = (int)(cx + rx * scaleX);
-                int py = (int)(cy + ry * scaleY);
+    // 3. Authentic WMP WonderWave (draw.ts:616-735):
+    // Delicate rotating waveform diameter(s) — zero center ball, iconic occasional straight laser-fan!
+    internal sealed class WonderWaveEffect : IAlchemyDrawEffect
+    {
+        private readonly AlchemyColorFader _colorA;
+        private readonly AlchemyColorFader _colorB;
+        private readonly AlchemyColorFader _ramp = new AlchemyColorFader(0xFFFFFFFFu, 0xFFFFFFFFu, 10);
 
-                float dist2 = rx * rx + ry * ry;
-                if (dist2 > maxDist2)
-                {
-                    maxDist2 = dist2;
-                    peakNodeX = px;
-                    peakNodeY = py;
-                }
+        private int _renderMode;
+        private int _points;
+        private int _sinLoops;
+        private int _scaleMode;
+        private float _scalePct;
+        private float _spin;
+        private int _spinMode;
+        private bool _bassFlex;
+        private bool _mirrored;
+        private bool _crossLine;
+        private int _crossMode;
+        private float _crossOffset;
+        private float _rotation;
+        private float _rotation2;
+        private int _waveSource;
 
-                float t = i / (float)(samples - 1);
-                uint cCur = palette.Sample(t);
-                if (i > 0)
-                {
-                    uint cPrev = palette.Sample((i - 1) / (float)(samples - 1));
-                    AlchemyPen.DrawLine(dst, width, height, prevX, prevY, px, py, cPrev, cCur, 2, 195);
-                }
-                prevX = px;
-                prevY = py;
+        public AlchemyEffectKind Kind { get { return AlchemyEffectKind.WonderWave; } }
+        public string DisplayName { get { return "Wonder Wave"; } }
+
+        public WonderWaveEffect(Random rng)
+        {
+            _colorA = new AlchemyColorFader(85, rng);
+            _colorB = new AlchemyColorFader(85, rng);
+            Randomize(960, 540, rng, false, 0);
+        }
+
+        public void Randomize(int width, int height, Random rng, bool useShowcaseColors, int showcaseIndex)
+        {
+            // Prefer silky mode 1 or 2 (and occasional mode 0 gossamer)
+            int rm = rng.Next(100);
+            _renderMode = rm < 10 ? 0 : (rm < 55 ? 1 : 2);
+            _points = 48 + rng.Next(192);
+            _sinLoops = 1 + rng.Next(4);
+            _scaleMode = rng.Next(100) < 65 ? 0 : (rng.Next(2) + 1);
+
+            // 22% chance of iconic WMP thin laser-fan look (ScalePct ~ 0.025) as in ref_v2_authentic_dll.png
+            if (rng.Next(100) < 22)
+                _scalePct = 0.022f + (float)rng.NextDouble() * 0.015f;
+            else
+                _scalePct = 0.065f + (float)rng.NextDouble() * 0.165f;
+
+            _spin = ((float)rng.NextDouble() * 2f - 1f) * 0.055f;
+            if (Math.Abs(_spin) < 0.012f) _spin = (_spin >= 0f ? 0.020f : -0.020f);
+            _spinMode = rng.Next(3);
+            _bassFlex = rng.Next(2) == 0;
+            _mirrored = rng.Next(100) < 35;
+            _crossLine = rng.Next(100) < 42;
+            _crossMode = rng.Next(3);
+            _crossOffset = (float)(0.4 + rng.NextDouble() * 1.2);
+            _rotation = (float)(rng.NextDouble() * Math.PI * 2.0);
+            _rotation2 = _rotation + (float)(Math.PI * 0.5);
+            _waveSource = rng.Next(3);
+
+            if (useShowcaseColors)
+            {
+                uint cA, cB;
+                AlchemyColor.GetShowcaseColors(showcaseIndex, out cA, out cB);
+                _colorA.Reset(cA, AlchemyColor.RandomRgb(rng), 80, 1, rng);
+                _colorB.Reset(cB, AlchemyColor.RandomRgb(rng), 95, 1, rng);
+            }
+            else
+            {
+                _colorA.Reset(AlchemyColor.RandomRgb(rng), AlchemyColor.RandomRgb(rng), 65 + rng.Next(75), 1, rng);
+                _colorB.Reset(AlchemyColor.RandomRgb(rng), AlchemyColor.RandomRgb(rng), 65 + rng.Next(75), 1, rng);
+            }
+        }
+
+        public void ConfigureClassicLaserFan(Random rng, int showcaseIndex)
+        {
+            _renderMode = 2;
+            _points = 120;
+            _sinLoops = 2;
+            _scaleMode = 0;
+            _scalePct = 0.032f;
+            _spin = 0.032f;
+            _spinMode = 1;
+            _bassFlex = false;
+            _mirrored = false;
+            _crossLine = true;
+            _crossMode = 0;
+            _rotation = 0.35f;
+            _rotation2 = -0.35f;
+            uint cA, cB;
+            AlchemyColor.GetShowcaseColors(showcaseIndex, out cA, out cB);
+            _colorA.Reset(cA, AlchemyColor.RandomRgb(rng), 85, 1, rng);
+            _colorB.Reset(cB, AlchemyColor.RandomRgb(rng), 95, 1, rng);
+        }
+
+        public unsafe void Render(uint* dst, int width, int height, ref AimpVisualData vd, ref AlchemyAudioMetrics m, float effectAlpha, Random rng)
+        {
+            if (effectAlpha <= 0.01f) return;
+
+            float cx = width * 0.5f;
+            float cy = height * 0.5f;
+            float diag = (float)Math.Sqrt(width * width + height * height);
+            float bass = Math.Max(0.22f, m.Bass);
+
+            _colorA.Step(1.0f, rng);
+            _colorB.Step(1.0f, rng);
+
+            float len = diag * (_bassFlex ? Math.Max(0.38f, bass) : 1.0f);
+            float amp = _scalePct * height;
+            int effA = (int)(effectAlpha * 256f);
+
+            // blendAmt = 0.1f (26/256) matches authentic WMP WonderWave silky ribbon glow
+            _ramp.Reset(_colorB.Current, _colorA.Current, 1, _sinLoops * 2, rng);
+            AlchemyPen.DrawDiameter(
+                dst, width, height,
+                cx, cy, _rotation + (float)(Math.PI * 0.5), len,
+                vd.WaveForm, _waveSource,
+                amp, _points, _scaleMode, _sinLoops,
+                true, _mirrored,
+                _ramp, _renderMode, 26, effA);
+
+            if (_crossLine)
+            {
+                float a2;
+                if (_crossMode == 0) a2 = _rotation2 + (float)(Math.PI * 0.5);
+                else if (_crossMode == 1) a2 = _rotation + _crossOffset;
+                else a2 = _rotation + (float)Math.PI;
+
+                _ramp.Reset(_colorA.Current, _colorB.Current, 1, _sinLoops * 2, rng);
+                AlchemyPen.DrawDiameter(
+                    dst, width, height,
+                    cx, cy, a2, len * 0.96f,
+                    vd.WaveForm, _waveSource == 0 ? 1 : 0,
+                    amp * 0.90f, _points, _scaleMode, _sinLoops,
+                    true, _mirrored,
+                    _ramp, _renderMode, 26, effA);
             }
 
-            // Secondary mirrored horizontal oscilloscope ribbon across center
-            float amp = height * (0.08f + 0.09f * m.Energy);
-            AlchemyPen.DrawJaggedLine(
-                dst, width, height,
-                width * 0.08f, cy, width * 0.92f, cy,
-                vd.WaveForm, 0, amp, 72, 2f, true,
-                palette.ColorB, palette.AccentColor, 2, 165);
+            float delta;
+            if (_spinMode == 0) delta = (0.12f + bass * bass) * _spin;
+            else if (_spinMode == 1) delta = (0.20f + bass) * _spin;
+            else delta = _spin;
 
-            // Glowing energy nodes on the peak + its mirrored twin
-            float nodeR = Math.Min(width, height) * (0.028f + 0.026f * m.Bass);
-            AlchemyPen.DrawShadedOrb(dst, width, height, peakNodeX, peakNodeY, nodeR, palette.ColorA, palette.AccentColor);
-            AlchemyPen.DrawShadedOrb(dst, width, height, width - peakNodeX, height - peakNodeY, nodeR, palette.ColorB, palette.ColorA);
+            _rotation += delta;
+            _rotation2 -= delta * 0.85f;
+        }
+    }
+
+    // Authentic WMP BassBounce non-cumulative output zoom spring (alchemy.ts:48-98).
+    internal sealed class BassBounceSpring
+    {
+        private float _bassJump = 0.16f;
+        private float _hover = 0.08f;
+        private int _bouncePeriod = 36;
+        private int _frameCount;
+        private float _zoom = 1.0f;
+
+        public float Zoom { get { return _zoom; } }
+
+        public void Randomize(Random rng)
+        {
+            _bassJump = 0.12f + (float)rng.NextDouble() * 0.11f;
+            _hover = 0.04f + (float)rng.NextDouble() * 0.10f;
+            _bouncePeriod = 26 + rng.Next(30);
+            _frameCount = 0;
+        }
+
+        public void ResetFlat()
+        {
+            _zoom = 1.0f;
+            _frameCount = 0;
+        }
+
+        public void Step(bool active, bool bigBeat)
+        {
+            if (!active)
+            {
+                _zoom = (1.0f + 15.0f * _zoom) * 0.0625f;
+                if (_zoom > 0.998f) _zoom = 1.0f;
+                return;
+            }
+
+            _frameCount++;
+            if (bigBeat)
+            {
+                _frameCount = 0;
+                _zoom = 1.0f - _bassJump;
+            }
+
+            float phase = (_frameCount % _bouncePeriod) / (float)_bouncePeriod;
+            float target = (float)Math.Sin(phase * (Math.PI * 2.0)) * _hover + (1.0f - _hover);
+            _zoom = (target + 15.0f * _zoom) * 0.0625f;
+            if (_zoom > 1.0f) _zoom = 1.0f;
+            else if (_zoom < 0.72f) _zoom = 0.72f;
         }
     }
 }

@@ -8,7 +8,7 @@
 
 <p>
   <a href="https://github.com/Paufrank/alchemy-desktop/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v3.0.0-1f8ef1?style=for-the-badge" alt="Release v3.0.0" />
+    <img src="https://img.shields.io/badge/Release-v3.1.0-1f8ef1?style=for-the-badge" alt="Release v3.1.0" />
   </a>
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20(24H2%2B)-0078D6?style=for-the-badge&logo=windows" alt="Windows 10 / 11 (24H2+)" />
   <a href="LICENSE">
@@ -61,16 +61,11 @@
 
 ## Features / Возможности
 
-- **100% Open-Source Pure C# Alchemy Engine (v3.0 — Zero Third-Party DLLs!)**
-  - Clean-room MIT implementation in `src/Core/Alchemy/` inspired by classic Windows Media Player Alchemy & Ryan Circelli's MIT WMP Legacy Visualizers:
-    - **5 Classic Presets (with automatic ~30s morphing & instant manual switching):**
-      1. `Atom Balls · Comb Shear` — luminous shaded orbs + stereo lightning ribbons over iconic woven shear trails.
-      2. `Super Star · Stretch Shift` — spectrum-driven rotating geometric star polygons over radial tunnel zoom.
-      3. `Wonder Wave · Vortex` — multi-ribbon stereo waveforms dancing inside a rotational vortex feedback swirl.
-      4. `Bass Bounce · Linear Shift` — rhythmic expanding concentric bass rings & radial spectrum spikes.
-      5. `Shift-O-Scope · Kaleidoscope` — dual-channel Lissajous phase trails wrapped in 4-way kaleidoscope symmetry.
-  - Ultra-fast cached-LUT feedback gather + 5-tap SWAR velvet glow blur (`>400 FPS @ 960×540`, `>110 FPS @ 1920×1080` on CPU) with 60 Hz feedback pacing so 165 Hz displays preserve lush long trails.
-  - **Portable across OSes:** `src/Core/AlchemyCore.csproj` has **zero Win32 / GDI / `System.Drawing` dependencies** and is CI-verified on **Ubuntu Linux (.NET 8)** on every push!
+- **100% Open-Source Pixel-Faithful Pure C# Alchemy Engine (v3.1 — Zero Third-Party DLLs!)**
+  - Authentic 1-to-1 MIT port in `src/Core/Alchemy/` faithfully recreating Windows Media Player 10/11 Alchemy (via Ryan Circelli's MIT WMP Legacy Visualizers):
+    - **Combinatorial Multi-Slot Random Engine:** asynchronously pairs 1–2 layered foreground effects (`Atom Balls`, `Super Star`, `Wonder Wave`) with randomized morphing warp kernels (`Comb Shear`, `Stretch Shift`, `Linear Shift`, and all 5 `Shift O' Scope` kaleidoscopes with 2-kernel chaining) + `Bass Bounce` zoom spring so the wallpaper flows organically and never loops!
+    - **Silky 32 Hz Physics + 165 Hz Temporal Cross-Interpolation:** runs authentic ~32 Hz WMP Alchemy simulation & 5-tap SWAR velvet blur with pure lerp ink and smooth frame-to-frame SWAR blending on high-refresh displays (`>480 FPS @ 960×540`, `>190 FPS @ 1920×1080` on CPU).
+    - **Portable across OSes:** `src/Core/AlchemyCore.csproj` has **zero Win32 / GDI / `System.Drawing` dependencies** and is CI-verified on **Ubuntu Linux (.NET 8)** on every push!
 - **Native Windows 11 24H2 / 25H2+ & Windows 10 Desktop Integration**
   - Renders directly via **DirectComposition + DXGI Flip-Discard SwapChain** (`DXGI_ALPHA_MODE_IGNORE`) onto a `WS_EX_NOREDIRECTIONBITMAP` child of `Progman`, strictly behind `SHELLDLL_DefView` icons and above `WorkerW` (with automatic fallback for classic Win10/11 `<= 23H2` desktops).
 - **D3D11 HLSL GPU Upscaler & Real-Time Post-FX (`vs_4_0` / `ps_4_0`)**

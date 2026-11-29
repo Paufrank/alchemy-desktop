@@ -298,7 +298,7 @@ namespace AlchemyWallpaper
             }
 
             if (selfTestPng != null)
-                return RunSelfTest(selfTestPng);
+                return RunSelfTest(selfTestPng, legacyDllPath);
 
             if (capturePresetsDir != null)
                 return RunCapturePresets(capturePresetsDir);
@@ -571,7 +571,7 @@ namespace AlchemyWallpaper
             }
         }
 
-        private static int RunSelfTest(string outPng)
+        private static int RunSelfTest(string outPng, string legacyDllPath)
         {
             int hz = Native.GetMonitorRefreshHz();
             const int W = 960, H = 540;
@@ -618,6 +618,42 @@ namespace AlchemyWallpaper
                     Native.LogDebug("SelfTest DComp Resize(init) failed: " + err);
                     Console.WriteLine("SELF_TEST_FAIL dcomp_resize_init=" + err);
                     return 5;
+                }
+
+                if (!string.IsNullOrEmpty(legacyDllPath))
+                {
+                    using (AlchemyPluginHost legacy = new AlchemyPluginHost(legacyDllPath, W, H))
+                    using (AudioEngine audio = new AudioEngine(false))
+                    {
+                        AimpVisualData vd = AimpVisualData.Create();
+                        AppSettings cfg = new AppSettings();
+                        cfg.OscillationMode = OscillationMode.SynthPulse;
+                        cfg.OscEnergy = 1.1f;
+                        int presented = 0;
+                        int lastHr = 0;
+                        for (int f = 0; f < 65; f++)
+                        {
+                            audio.FillVisualData(ref vd, cfg);
+                            legacy.Draw(memDc, ref vd);
+                            Native.GdiFlush();
+                            lastHr = dcomp.Present(bits, W, H, cfg);
+                            if (lastHr < 0)
+                            {
+                                Console.WriteLine(string.Format("SELF_TEST_FAIL legacy_present frame={0} hr=0x{1:X8}", f, lastHr));
+                                return 6;
+                            }
+                            presented++;
+                            Thread.Sleep(10);
+                        }
+                        int dummyBadAlpha;
+                        int nonBlack = SaveBgraBufferToPng(bits, W, H, outPng, out dummyBadAlpha);
+                        string msg = string.Format(CultureInfo.InvariantCulture,
+                            "SELF_TEST_OK engine=LegacyDLL dcomp={0} hz={1} frames={2} lastHr=0x{3:X8} nonBlack={4}/{5} dll={6}",
+                            initInfo, hz, presented, lastHr, nonBlack, W * H, legacyDllPath);
+                        Native.LogDebug(msg);
+                        Console.WriteLine(msg);
+                        return nonBlack > 1000 ? 0 : 2;
+                    }
                 }
 
                 using (ManagedAlchemyBackend backend = new ManagedAlchemyBackend(W, H, 0))
