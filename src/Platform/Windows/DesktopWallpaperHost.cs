@@ -238,6 +238,10 @@ namespace AlchemyWallpaper.Platform.Windows
             {
                 scaleChanged = (_settings == null || _settings.RenderScalePercent != snapshot.RenderScalePercent);
                 _settings = snapshot;
+                if (_managedBackend != null)
+                {
+                    _managedBackend.Style = snapshot.AlchemyStyle;
+                }
                 if (scaleChanged && _winW > 0 && _winH > 0)
                 {
                     ResizeRenderTargetLocked();
@@ -529,6 +533,8 @@ namespace AlchemyWallpaper.Platform.Windows
                 else
                 {
                     _managedBackend = new ManagedAlchemyBackend(_bufW, _bufH);
+                    if (_settings != null)
+                        _managedBackend.Style = _settings.AlchemyStyle;
                 }
             }
         }
@@ -793,6 +799,7 @@ namespace AlchemyWallpaper.Platform.Windows
 
                     if (_dcomp != null && _dcomp.IsReady)
                     {
+                        _dcomp.ChromaticShift = (_managedBackend != null) ? _managedBackend.ChromaticPulse : 0f;
                         int hr = _dcomp.Present(_dibBits, _bufW, _bufH, cfg);
                         if (!_firstPresentLogged)
                         {

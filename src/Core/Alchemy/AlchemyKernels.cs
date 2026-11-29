@@ -7,7 +7,10 @@ namespace AlchemyWallpaper.Core.Alchemy
         CombShear = 0,
         LinearShift = 1,
         StretchShift = 2,
-        ShiftOScope = 3
+        ShiftOScope = 3,
+        KaleidoHex = 4,
+        SpiralTunnel = 5,
+        LiquidOil = 6
     }
 
     public struct WarpKernelParams
@@ -44,7 +47,27 @@ namespace AlchemyWallpaper.Core.Alchemy
         public int TileCount;
         public int CheckerGrid;
 
-        // Optional 2-kernel chaining (20% in Random mode when chainable)
+        // KaleidoHex (6-fold stained-glass dihedral mirror)
+        public float HexRotation;
+        public float HexPull;
+        public float HexWedgePhase;
+
+        // SpiralTunnel (logarithmic vortex pull + organic pole drift)
+        public float SpiralPull;
+        public float SpiralTwist;
+        public float SpiralPoleX;
+        public float SpiralPoleY;
+
+        // LiquidOil (dual-axis sinusoidal standing-wave refraction field)
+        public float OilFreqX;
+        public float OilFreqY;
+        public float OilAmpX;
+        public float OilAmpY;
+        public float OilPhaseX;
+        public float OilPhaseY;
+        public float OilZoom;
+
+        // Optional 2-kernel chaining (20% in Classic, 35% in PsychedelicFlow)
         public bool ChainEnabled;
         public AlchemyKernelKind ChainKind;
         public int ChainBand;
@@ -65,12 +88,45 @@ namespace AlchemyWallpaper.Core.Alchemy
                     case AlchemyKernelKind.LinearShift: return "Linear Shift";
                     case AlchemyKernelKind.StretchShift: return "Stretch Shift";
                     case AlchemyKernelKind.ShiftOScope: return "Shift O' Scope";
+                    case AlchemyKernelKind.KaleidoHex: return "Hex Kaleidoscope";
+                    case AlchemyKernelKind.SpiralTunnel: return "Spiral Tunnel";
+                    case AlchemyKernelKind.LiquidOil: return "Liquid Oil";
                     default: return "Shift";
                 }
             }
         }
 
         public static WarpKernelParams CreateRandom(Random rng, AlchemyKernelKind forcedKind, bool allowForce)
+        {
+            return CreateRandomCore(rng, forcedKind, allowForce, AlchemyStyle.ClassicWmp);
+        }
+
+        public static WarpKernelParams CreateRandomForStyle(Random rng, AlchemyStyle style)
+        {
+            if (style == AlchemyStyle.ClassicWmp)
+                return CreateRandomCore(rng, AlchemyKernelKind.CombShear, false, AlchemyStyle.ClassicWmp);
+
+            int r = rng.Next(100);
+            AlchemyKernelKind kind;
+            if (style == AlchemyStyle.PsychedelicFlow)
+            {
+                if (r < 28) kind = AlchemyKernelKind.KaleidoHex;
+                else if (r < 54) kind = AlchemyKernelKind.SpiralTunnel;
+                else if (r < 78) kind = AlchemyKernelKind.LiquidOil;
+                else if (r < 90) kind = AlchemyKernelKind.ShiftOScope;
+                else kind = AlchemyKernelKind.StretchShift;
+            }
+            else // DeepTrance
+            {
+                if (r < 38) kind = AlchemyKernelKind.LiquidOil;
+                else if (r < 70) kind = AlchemyKernelKind.SpiralTunnel;
+                else if (r < 92) kind = AlchemyKernelKind.KaleidoHex;
+                else kind = AlchemyKernelKind.StretchShift;
+            }
+            return CreateRandomCore(rng, kind, true, style);
+        }
+
+        private static WarpKernelParams CreateRandomCore(Random rng, AlchemyKernelKind forcedKind, bool allowForce, AlchemyStyle style)
         {
             WarpKernelParams p = new WarpKernelParams();
             if (allowForce)
@@ -79,7 +135,7 @@ namespace AlchemyWallpaper.Core.Alchemy
             }
             else
             {
-                // Authentic weighted pool: ShiftOScope 40%, StretchShift 20%, LinearShift 20%, CombShear 20%
+                // Authentic Classic WMP weighted pool: ShiftOScope 40%, StretchShift 20%, LinearShift 20%, CombShear 20%
                 int r = rng.Next(100);
                 if (r < 40) p.Kind = AlchemyKernelKind.ShiftOScope;
                 else if (r < 60) p.Kind = AlchemyKernelKind.StretchShift;
@@ -128,8 +184,33 @@ namespace AlchemyWallpaper.Core.Alchemy
             p.TileCount = 4 + rng.Next(7);
             p.CheckerGrid = 18 + rng.Next(26);
 
-            // 20% 2-kernel chaining when chainable (not ShiftOScope)
-            if (p.Kind != AlchemyKernelKind.ShiftOScope && rng.Next(100) < 20)
+            // KaleidoHex parameters (6-fold dihedral stained-glass mandala)
+            float tranceScale = (style == AlchemyStyle.DeepTrance) ? 0.72f : 1.0f;
+            p.HexRotation = (((float)rng.NextDouble() * 2f - 1f) * 0.038f) * tranceScale;
+            if (Math.Abs(p.HexRotation) < 0.010f) p.HexRotation = (p.HexRotation >= 0f ? 0.016f : -0.016f);
+            p.HexPull = (0.045f + (float)rng.NextDouble() * 0.060f) * tranceScale;
+            p.HexWedgePhase = (float)(rng.NextDouble() * (Math.PI / 6.0));
+
+            // SpiralTunnel parameters (logarithmic vortex pull + subtle organic pole drift)
+            p.SpiralPull = (0.060f + (float)rng.NextDouble() * 0.075f) * tranceScale;
+            p.SpiralTwist = (((float)rng.NextDouble() * 2f - 1f) * 0.13f) * tranceScale;
+            if (Math.Abs(p.SpiralTwist) < 0.032f) p.SpiralTwist = (p.SpiralTwist >= 0f ? 0.048f : -0.048f);
+            p.SpiralPoleX = 0.44f + (float)rng.NextDouble() * 0.12f;
+            p.SpiralPoleY = 0.44f + (float)rng.NextDouble() * 0.12f;
+
+            // LiquidOil parameters (70s sinusoidal liquid-oil projector standing waves)
+            p.OilFreqX = 2.0f + (float)rng.NextDouble() * 2.5f;
+            p.OilFreqY = 2.0f + (float)rng.NextDouble() * 2.5f;
+            p.OilAmpX = (2.8f + (float)rng.NextDouble() * 3.4f) * tranceScale;
+            p.OilAmpY = (2.8f + (float)rng.NextDouble() * 3.4f) * tranceScale;
+            p.OilPhaseX = (float)(rng.NextDouble() * Math.PI * 2.0);
+            p.OilPhaseY = (float)(rng.NextDouble() * Math.PI * 2.0);
+            p.OilZoom = (0.004f + (float)rng.NextDouble() * 0.008f) * tranceScale;
+
+            // 2-kernel chaining: 20% in ClassicWmp, 35% in PsychedelicFlow, 20% in DeepTrance (when chainable)
+            int chainChance = (style == AlchemyStyle.PsychedelicFlow) ? 35 : 20;
+            bool chainable = (p.Kind != AlchemyKernelKind.ShiftOScope && p.Kind != AlchemyKernelKind.KaleidoHex);
+            if (chainable && rng.Next(100) < chainChance)
             {
                 p.ChainEnabled = true;
                 int cRoll = rng.Next(3);
@@ -207,6 +288,23 @@ namespace AlchemyWallpaper.Core.Alchemy
             public int ChainSx;
             public int ChainSy;
             public float ChainAmp;
+
+            // KaleidoHex hoisted invariants
+            public float HexPullAmp;
+
+            // SpiralTunnel hoisted invariants
+            public float SpiralCx;
+            public float SpiralCy;
+            public float SpiralInvMaxR;
+            public float SpiralPullAmp;
+
+            // LiquidOil hoisted invariants
+            public double OilFreqXRad;
+            public double OilFreqYRad;
+            public double OilDiagXRad;
+            public double OilDiagYRad;
+            public double OilAmpXPx;
+            public double OilAmpYPx;
         }
 
         private int _width;
@@ -340,6 +438,28 @@ namespace AlchemyWallpaper.Core.Alchemy
             c.ChainSy = (int)Math.Round(p.ChainYShift * resScale);
             c.ChainAmp = h * p.ChainMovePct;
 
+            // KaleidoHex hoisted invariants
+            c.HexPullAmp = h * p.HexPull;
+
+            // SpiralTunnel hoisted invariants (hoists 4x Math.Sqrt out of the pixel loop!)
+            c.SpiralCx = w * p.SpiralPoleX;
+            c.SpiralCy = h * p.SpiralPoleY;
+            float sd0 = (float)Math.Sqrt(c.SpiralCx * c.SpiralCx + c.SpiralCy * c.SpiralCy);
+            float sd1 = (float)Math.Sqrt((w - c.SpiralCx) * (w - c.SpiralCx) + c.SpiralCy * c.SpiralCy);
+            float sd2 = (float)Math.Sqrt(c.SpiralCx * c.SpiralCx + (h - c.SpiralCy) * (h - c.SpiralCy));
+            float sd3 = (float)Math.Sqrt((w - c.SpiralCx) * (w - c.SpiralCx) + (h - c.SpiralCy) * (h - c.SpiralCy));
+            float sMaxR = Math.Max(Math.Max(sd0, sd1), Math.Max(sd2, sd3));
+            c.SpiralInvMaxR = 1.0f / Math.Max(1.0f, sMaxR);
+            c.SpiralPullAmp = h * p.SpiralPull;
+
+            // LiquidOil hoisted invariants
+            c.OilFreqXRad = (p.OilFreqX * Math.PI * 2.0) / w;
+            c.OilFreqYRad = (p.OilFreqY * Math.PI * 2.0) / h;
+            c.OilDiagXRad = p.OilFreqX * Math.PI;
+            c.OilDiagYRad = p.OilFreqY * Math.PI;
+            c.OilAmpXPx = p.OilAmpX * resScale;
+            c.OilAmpYPx = p.OilAmpY * resScale;
+
             return c;
         }
 
@@ -359,7 +479,7 @@ namespace AlchemyWallpaper.Core.Alchemy
                     int sy = y;
                     bool identityFallback = EvaluateKernel(ref p, ref c, ref sx, ref sy);
 
-                    if (p.ChainEnabled && p.Kind != AlchemyKernelKind.ShiftOScope)
+                    if (p.ChainEnabled && p.Kind != AlchemyKernelKind.ShiftOScope && p.Kind != AlchemyKernelKind.KaleidoHex)
                     {
                         int cx = sx;
                         int cy = sy;
@@ -405,6 +525,15 @@ namespace AlchemyWallpaper.Core.Alchemy
                     return false;
                 case AlchemyKernelKind.StretchShift:
                     EvalStretchShift(c.StretchCx, c.StretchCy, c.StretchInvMaxR, c.StretchAmp, p.Rotation, p.StretchSinShake, p.StretchSinLoops, ref x, ref y);
+                    return false;
+                case AlchemyKernelKind.KaleidoHex:
+                    EvalKaleidoHex(ref p, ref c, ref x, ref y);
+                    return false;
+                case AlchemyKernelKind.SpiralTunnel:
+                    EvalSpiralTunnel(ref p, ref c, ref x, ref y);
+                    return false;
+                case AlchemyKernelKind.LiquidOil:
+                    EvalLiquidOil(ref p, ref c, ref x, ref y);
                     return false;
                 case AlchemyKernelKind.ShiftOScope:
                 default:
@@ -634,6 +763,79 @@ namespace AlchemyWallpaper.Core.Alchemy
                     EvalCombShear(c.CombBand, c.CombSpeed, c.CombPeriod, p.Vertical, c.W, ref x, ref y);
                     break;
             }
+        }
+
+        // Psychedelic Kernel 1: True 6-fold dihedral stained-glass mandala (60-degree wedge fold + gentle swirl/pull).
+        private static void EvalKaleidoHex(ref WarpKernelParams p, ref PrecomputedWarp c, ref int x, ref int y)
+        {
+            const double TwoPi = Math.PI * 2.0;
+            const double Wedge = Math.PI / 3.0;     // 60 degrees
+            const double HalfWedge = Math.PI / 6.0; // 30 degrees
+
+            float dx = x - c.HalfW;
+            float dy = y - c.HalfH;
+            float r = (float)Math.Sqrt(dx * dx + dy * dy);
+            if (r < 0.001f) return;
+
+            double a = Math.Atan2(dy, dx);
+            if (a < 0.0) a += TwoPi;
+
+            // Dihedral 6-fold reflection into [0, 30 deg] so every petal mirrors seamlessly with zero seam!
+            double sec = a % Wedge;
+            if (sec > HalfWedge) sec = Wedge - sec;
+
+            float t = r * c.ScopeCenterInvMaxR;
+            float rSrc = r - c.HexPullAmp * (0.20f * t + 0.80f * t * t);
+            if (rSrc < 0f) rSrc = 0f;
+
+            // Smooth circular outer mirror when rSrc exceeds the inscribed radius so corners never show jagged notches
+            float maxWedgeR = Math.Min(c.HalfW, c.HalfH) * 0.96f;
+            if (rSrc > maxWedgeR)
+            {
+                rSrc = 2f * maxWedgeR - rSrc;
+                if (rSrc < 0f) rSrc = 0f;
+            }
+
+            double aSrc = sec + p.HexWedgePhase + p.HexRotation * (0.4f + 0.6f * t);
+            x = (int)Math.Round(c.HalfW + Math.Cos(aSrc) * rSrc);
+            y = (int)Math.Round(c.HalfH + Math.Sin(aSrc) * rSrc);
+        }
+
+        // Psychedelic Kernel 2: Logarithmic spiral vortex tunnel with organic pole drift.
+        private static void EvalSpiralTunnel(ref WarpKernelParams p, ref PrecomputedWarp c, ref int x, ref int y)
+        {
+            float dx = x - c.SpiralCx;
+            float dy = y - c.SpiralCy;
+            float r = (float)Math.Sqrt(dx * dx + dy * dy);
+            if (r < 0.001f) return;
+
+            float t = r * c.SpiralInvMaxR;
+            // Smooth sub-quadratic radial pull: rSrc = r - pull * t^1.75
+            float tPow = t * (float)Math.Sqrt(t * Math.Sqrt(t));
+            float rSrc = r - c.SpiralPullAmp * tPow;
+            if (rSrc < 0f) rSrc = 0f;
+
+            float aSrc = (float)Math.Atan2(dy, dx) + p.SpiralTwist * (0.30f + 0.70f * (1.0f - t));
+            x = (int)Math.Round(c.SpiralCx + Math.Cos(aSrc) * rSrc);
+            y = (int)Math.Round(c.SpiralCy + Math.Sin(aSrc) * rSrc);
+        }
+
+        // Psychedelic Kernel 3: Dual-axis sinusoidal standing-wave liquid-oil refraction field (70s oil projector).
+        private static void EvalLiquidOil(ref WarpKernelParams p, ref PrecomputedWarp c, ref int x, ref int y)
+        {
+            double nx = x * c.InvW;
+            double ny = y * c.InvH;
+
+            double ox = Math.Sin(y * c.OilFreqYRad + p.OilPhaseX) * c.OilAmpXPx
+                      + Math.Cos((nx + ny) * c.OilDiagXRad + p.OilPhaseY) * (c.OilAmpXPx * 0.45);
+            double oy = Math.Cos(x * c.OilFreqXRad + p.OilPhaseY) * c.OilAmpYPx
+                      + Math.Sin((nx - ny) * c.OilDiagYRad + p.OilPhaseX) * (c.OilAmpYPx * 0.45);
+
+            double pullX = (x - c.HalfW) * p.OilZoom;
+            double pullY = (y - c.HalfH) * p.OilZoom;
+
+            x = (int)Math.Round(x - pullX + ox);
+            y = (int)Math.Round(y - pullY + oy);
         }
 
         // Executes LUT gather (with zero-IDIV packed-XY morphing) + exact WMP 5-tap SWAR (3*m + c) >> 2 blur.

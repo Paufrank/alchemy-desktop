@@ -8,7 +8,7 @@
 
 <p>
   <a href="https://github.com/Paufrank/alchemy-desktop/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v3.1.0-1f8ef1?style=for-the-badge" alt="Release v3.1.0" />
+    <img src="https://img.shields.io/badge/Release-v3.2.0-1f8ef1?style=for-the-badge" alt="Release v3.2.0" />
   </a>
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20(24H2%2B)-0078D6?style=for-the-badge&logo=windows" alt="Windows 10 / 11 (24H2+)" />
   <a href="LICENSE">
@@ -61,10 +61,12 @@
 
 ## Features / Возможности
 
-- **100% Open-Source Pixel-Faithful Pure C# Alchemy Engine (v3.1 — Zero Third-Party DLLs!)**
+- **100% Open-Source Pixel-Faithful Pure C# Alchemy Engine (v3.2 — Zero Third-Party DLLs!)**
   - Authentic 1-to-1 MIT port in `src/Core/Alchemy/` faithfully recreating Windows Media Player 10/11 Alchemy (via Ryan Circelli's MIT WMP Legacy Visualizers):
-    - **Combinatorial Multi-Slot Random Engine:** asynchronously pairs 1–2 layered foreground effects (`Atom Balls`, `Super Star`, `Wonder Wave`) with randomized morphing warp kernels (`Comb Shear`, `Stretch Shift`, `Linear Shift`, and all 5 `Shift O' Scope` kaleidoscopes with 2-kernel chaining) + `Bass Bounce` zoom spring so the wallpaper flows organically and never loops!
-    - **Silky 32 Hz Physics + 165 Hz Temporal Cross-Interpolation:** runs authentic ~32 Hz WMP Alchemy simulation & 5-tap SWAR velvet blur with pure lerp ink and smooth frame-to-frame SWAR blending on high-refresh displays (`>480 FPS @ 960×540`, `>190 FPS @ 1920×1080` on CPU).
+    - **3 Alchemy Styles:** **`Classic WMP`** (100% untouched authentic WMP pool), **`Psychedelic Flow`** (adds 6-fold `Hex Kaleidoscope`, `Spiral Tunnel`, `Liquid Oil` standing-wave refraction, `Silk Lissajous` harmonograph curves & subtle HLSL Kick Chromatic Breath), and **`Deep Trance`** (hypnotic viscous 20 Hz flow with silky 165 Hz interpolation).
+    - **Ultra-Low-Latency (~15–25 ms) 165 Hz Audio Sync:** 20 ms WASAPI Loopback capture, asymmetric fast-attack / smooth-release spectrum response, and a display-rate 3-band Spectral Flux onset detector for instant kick/snare/hi-hat reactions with zero missed transients.
+    - **Combinatorial Multi-Slot Random Engine:** asynchronously pairs 1–2 layered foreground effects (`Atom Balls`, `Super Star`, `Wonder Wave`, `Silk Lissajous`) with randomized morphing warp kernels (`Comb Shear`, `Stretch Shift`, `Linear Shift`, 5 `Shift O' Scope` kaleidoscopes, `Hex Kaleidoscope`, `Spiral Tunnel`, `Liquid Oil`) + `Bass Bounce` zoom spring so the wallpaper flows organically and never loops!
+    - **Silky 32 Hz Physics + 165 Hz Temporal Cross-Interpolation:** runs authentic ~32 Hz WMP Alchemy simulation & 5-tap SWAR velvet blur with pure lerp ink and smooth frame-to-frame SWAR blending on high-refresh displays (`>330–400 FPS @ 960×540` deterministic, `>190 FPS @ 1920×1080` on CPU).
     - **Portable across OSes:** `src/Core/AlchemyCore.csproj` has **zero Win32 / GDI / `System.Drawing` dependencies** and is CI-verified on **Ubuntu Linux (.NET 8)** on every push!
 - **Native Windows 11 24H2 / 25H2+ & Windows 10 Desktop Integration**
   - Renders directly via **DirectComposition + DXGI Flip-Discard SwapChain** (`DXGI_ALPHA_MODE_IGNORE`) onto a `WS_EX_NOREDIRECTIONBITMAP` child of `Progman`, strictly behind `SHELLDLL_DefView` icons and above `WorkerW` (with automatic fallback for classic Win10/11 `<= 23H2` desktops).

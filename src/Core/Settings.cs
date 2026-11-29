@@ -32,9 +32,17 @@ namespace AlchemyWallpaper.Core
         Fixed15 = 4
     }
 
+    public enum AlchemyStyle
+    {
+        ClassicWmp = 0,        // Default: authentic 1-to-1 Windows Media Player Alchemy
+        PsychedelicFlow = 1,   // Hex Kaleidoscope, Spiral Tunnel, Liquid Oil, Silk Lissajous + Kick Chromatic Breath
+        DeepTrance = 2         // Viscous 20 Hz hypnotic flow + 165 Hz silk interpolation
+    }
+
     public sealed class AppSettings
     {
         public string Language;
+        public AlchemyStyle AlchemyStyle;
         public OscillationMode OscillationMode;
         public UpscaleMode UpscaleMode;
         public FramePacingMode FramePacing;
@@ -95,6 +103,7 @@ namespace AlchemyWallpaper.Core
         // Resets visual, audio, and system settings to defaults while preserving the user's current Language.
         public void ResetDefaults()
         {
+            AlchemyStyle = AlchemyStyle.ClassicWmp;
             OscillationMode = OscillationMode.Auto;
             UpscaleMode = UpscaleMode.BicubicSharpen;
             FramePacing = FramePacingMode.VSync;
@@ -124,6 +133,7 @@ namespace AlchemyWallpaper.Core
         {
             if (other == null) return;
             Language = other.Language;
+            AlchemyStyle = other.AlchemyStyle;
             OscillationMode = other.OscillationMode;
             UpscaleMode = other.UpscaleMode;
             FramePacing = other.FramePacing;
@@ -146,6 +156,8 @@ namespace AlchemyWallpaper.Core
         public void Clamp()
         {
             Language = NormalizeLanguage(Language);
+            if ((int)AlchemyStyle < 0 || (int)AlchemyStyle > 2)
+                AlchemyStyle = AlchemyStyle.ClassicWmp;
             if ((int)OscillationMode < 0 || (int)OscillationMode > 5)
                 OscillationMode = OscillationMode.Auto;
             if ((int)UpscaleMode < 0 || (int)UpscaleMode > 3)
@@ -202,6 +214,10 @@ namespace AlchemyWallpaper.Core
                             s.Language = "ru";
                         else if (v.Equals("en", StringComparison.OrdinalIgnoreCase) || v == "1")
                             s.Language = "en";
+                    }
+                    else if (k == "AlchemyStyle" && int.TryParse(v, out n) && n >= 0 && n <= 2)
+                    {
+                        s.AlchemyStyle = (AlchemyStyle)n;
                     }
                     else if (k == "OscillationMode" && int.TryParse(v, out n) && n >= 0 && n <= 5)
                     {
@@ -321,6 +337,7 @@ namespace AlchemyWallpaper.Core
                 string[] lines = new string[]
                 {
                     "Language=" + Language,
+                    "AlchemyStyle=" + (int)AlchemyStyle,
                     "OscillationMode=" + (int)OscillationMode,
                     "UpscaleMode=" + (int)UpscaleMode,
                     "FramePacing=" + (int)FramePacing,

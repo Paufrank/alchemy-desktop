@@ -61,6 +61,12 @@ namespace AlchemyWallpaper.Core
             int GetNextPacketSize(out uint pNumFramesInNextPacket);
         }
 
+        [DllImport("winmm.dll")]
+        private static extern uint timeBeginPeriod(uint uPeriod);
+
+        [DllImport("winmm.dll")]
+        private static extern uint timeEndPeriod(uint uPeriod);
+
         private volatile bool _running;
         private Thread _thread;
 #endif
@@ -142,7 +148,16 @@ namespace AlchemyWallpaper.Core
 #if !LINUX_PORT && !NETCOREAPP
         private void CaptureLoop()
         {
-            while (_running)
+            bool timerBoosted = false;
+            try
+            {
+                timerBoosted = (timeBeginPeriod(1) == 0);
+            }
+            catch { }
+
+            try
+            {
+                while (_running)
             {
                 IMMDeviceEnumerator enumerator = null;
                 IMMDevice device = null;
@@ -189,7 +204,7 @@ namespace AlchemyWallpaper.Core
                         isFloat = new Guid(g) == SUBTYPE_IEEE_FLOAT;
                     }
 
-                    long bufDuration = 500000; // 50 ms
+                    long bufDuration = 200000; // 20 ms low-latency WASAPI loopback buffer
                     if (client.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, bufDuration, 0, fmtPtr, IntPtr.Zero) != 0)
                     {
                         Thread.Sleep(1500);
@@ -249,7 +264,7 @@ namespace AlchemyWallpaper.Core
                                 }
                             }
 
-                            Thread.Sleep(8);
+                            Thread.Sleep(2);
                             continue;
                         }
 
@@ -309,6 +324,14 @@ namespace AlchemyWallpaper.Core
                     {
                         try { Marshal.FinalReleaseComObject(enumerator); } catch { }
                     }
+                }
+            }
+            }
+            finally
+            {
+                if (timerBoosted)
+                {
+                    try { timeEndPeriod(1); } catch { }
                 }
             }
         }
@@ -517,27 +540,32 @@ namespace AlchemyWallpaper.Core
                 vd.WaveForm[512 + i] = wr;
             }
 
-            // 4. Mix & apply frame-rate-independent spectrum smoothing (reference 30 FPS)
-            float specKeep = smoothing <= 0.0001f ? 0f : (float)Math.Pow(smoothing, dt * 30.0);
-            float specNew = 1f - specKeep;
+            // 4. Mix & apply asymmetric fast-attack (~5-10ms) / smooth-release spectrum smoothing
+            float attackAlpha = 1f - (float)Math.Exp(-dt * 45.0);
+            float releaseKeep = smoothing <= 0.0001f ? 0f : (float)Math.Pow(smoothing, dt * 30.0);
+            float releaseAlpha = 1f - releaseKeep;
 
             for (int i = 0; i < 256; i++)
             {
                 float sl = Clamp01(live * _specL[i] + amb * _synthSpecL[i]);
                 float sr = Clamp01(live * _specR[i] + amb * _synthSpecR[i]);
-                _smoothSpecL[i] = _smoothSpecL[i] * specKeep + sl * specNew;
-                _smoothSpecR[i] = _smoothSpecR[i] * specKeep + sr * specNew;
+
+                float prevL = _smoothSpecL[i];
+                float prevR = _smoothSpecR[i];
+                _smoothSpecL[i] = prevL + (sl - prevL) * (sl > prevL ? attackAlpha : releaseAlpha);
+                _smoothSpecR[i] = prevR + (sr - prevR) * (sr > prevR ? attackAlpha : releaseAlpha);
+
                 vd.Spectrum[i] = _smoothSpecL[i];
                 vd.Spectrum[256 + i] = _smoothSpecR[i];
                 vd.Spectrum[512 + i] = 0.5f * (_smoothSpecL[i] + _smoothSpecR[i]);
             }
 
-            // 5. Mix & gently smooth peaks
+            // 5. Mix & apply asymmetric fast-attack / smooth-release peak tracking
             float rawPeakL = Clamp01(live * Math.Min(1f, peakL * 1.4f) + amb * synthPeakL);
             float rawPeakR = Clamp01(live * Math.Min(1f, peakR * 1.4f) + amb * synthPeakR);
-            float peakKeep = specKeep * 0.65f;
-            _smoothPeakL = _smoothPeakL * peakKeep + rawPeakL * (1f - peakKeep);
-            _smoothPeakR = _smoothPeakR * peakKeep + rawPeakR * (1f - peakKeep);
+            float peakReleaseAlpha = 1f - (releaseKeep * 0.65f);
+            _smoothPeakL += (rawPeakL - _smoothPeakL) * (rawPeakL > _smoothPeakL ? attackAlpha : peakReleaseAlpha);
+            _smoothPeakR += (rawPeakR - _smoothPeakR) * (rawPeakR > _smoothPeakR ? attackAlpha : peakReleaseAlpha);
             float outPeakL = Clamp01(_smoothPeakL);
             float outPeakR = Clamp01(_smoothPeakR);
             vd.Peaks[0] = outPeakL;

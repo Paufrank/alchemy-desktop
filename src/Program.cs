@@ -453,7 +453,10 @@ namespace AlchemyWallpaper
                 "preset_1_super_star.png",
                 "preset_2_wonder_wave.png",
                 "preset_3_bass_bounce.png",
-                "preset_4_shift_o_scope.png"
+                "preset_4_shift_o_scope.png",
+                "preset_5_kaleido_hex.png",
+                "preset_6_spiral_tunnel.png",
+                "preset_7_liquid_oil.png"
             };
             OscillationMode[] oscForPreset = new OscillationMode[]
             {
@@ -461,7 +464,10 @@ namespace AlchemyWallpaper
                 OscillationMode.ElectricStorm,
                 OscillationMode.AmbientChill,
                 OscillationMode.SynthPulse,
-                OscillationMode.HarmonicLissajous
+                OscillationMode.HarmonicLissajous,
+                OscillationMode.HarmonicLissajous,
+                OscillationMode.SynthPulse,
+                OscillationMode.ElectricStorm
             };
 
             try
@@ -714,13 +720,14 @@ namespace AlchemyWallpaper
                     int presetCount = ManagedAlchemyBackend.PresetCount;
 
                     Stopwatch sw = Stopwatch.StartNew();
-                    // Exercise ALL 5 built-in Alchemy presets, ALL 6 oscillation modes, and ALL 4 GPU upscale modes
+                    // Exercise ALL built-in Alchemy presets (classic + psychedelic), ALL 6 oscillation modes, and ALL 4 GPU upscale modes
                     for (int p = 0; p < presetCount; p++)
                     {
                         backend.SelectPreset(p, p == 0);
-                        for (int f = 0; f < 16; f++)
+                        int framesForPreset = (p < 5) ? 12 : 14;
+                        for (int f = 0; f < framesForPreset; f++)
                         {
-                            int idx = p * 16 + f;
+                            int idx = presented;
                             cfg.OscillationMode = (OscillationMode)(idx % 6);
                             cfg.UpscaleMode = (UpscaleMode)(idx % 4);
                             cfg.SharpenStrength = 0.60f;
@@ -731,6 +738,12 @@ namespace AlchemyWallpaper
 
                             audio.StepDeterministic(ref vd, cfg, 1.0 / 32.0);
                             backend.DrawToBgra(bits, W, H, ref vd);
+                            if (p < 5 && backend.ChromaticPulse != 0f)
+                            {
+                                Console.WriteLine("SELF_TEST_FAIL classic_chromatic_nonzero=" + backend.ChromaticPulse);
+                                return 15;
+                            }
+                            dcomp.ChromaticShift = (p >= 5) ? Math.Max(backend.ChromaticPulse, 0.65f) : 0f;
                             lastHr = dcomp.Present(bits, W, H, cfg);
                             if (lastHr < 0)
                             {
@@ -741,6 +754,26 @@ namespace AlchemyWallpaper
                             presented++;
                         }
                     }
+
+                    // Explicitly test live PsychedelicFlow style switching + HLSL Chromatic Breath
+                    backend.Style = AlchemyStyle.PsychedelicFlow;
+                    cfg.OscillationMode = OscillationMode.SynthPulse;
+                    cfg.UpscaleMode = UpscaleMode.BicubicSharpen;
+                    for (int f = 0; f < 10; f++)
+                    {
+                        audio.StepDeterministic(ref vd, cfg, 1.0 / 32.0);
+                        backend.DrawToBgra(bits, W, H, ref vd);
+                        dcomp.ChromaticShift = Math.Max(backend.ChromaticPulse, 0.75f);
+                        lastHr = dcomp.Present(bits, W, H, cfg);
+                        if (lastHr < 0)
+                        {
+                            Console.WriteLine(string.Format("SELF_TEST_FAIL psychedelic_present hr=0x{0:X8}", lastHr));
+                            return 16;
+                        }
+                        presented++;
+                    }
+                    backend.Style = AlchemyStyle.ClassicWmp;
+                    dcomp.ChromaticShift = 0f;
                     sw.Stop();
                     double fps = presented / Math.Max(0.001, sw.Elapsed.TotalSeconds);
 

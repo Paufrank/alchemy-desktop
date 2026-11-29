@@ -44,7 +44,7 @@ cbuffer Params : register(b0)
 {
     float4 srcSize; // (SrcW, SrcH, 1/SrcW, 1/SrcH)
     float4 fx1;     // (UpscaleMode, SharpenStrength, GlowStrength, Brightness)
-    float4 fx2;     // (Contrast, Saturation, 0, 0)
+    float4 fx2;     // (Contrast, Saturation, ChromaticShift, 0)
 };
 
 struct VSOut
@@ -146,6 +146,16 @@ float4 PSMain(VSOut i) : SV_Target
     if (fx1.z > 0.001)
         c += SampleGlow(i.uv) * (fx1.z * 0.90);
 
+    if (fx2.z > 0.001)
+    {
+        float2 delta = (i.uv - 0.5) * (fx2.z * 0.0035);
+        float rShift = srcTex.SampleLevel(sampLinear, i.uv + delta, 0.0).r;
+        float bShift = srcTex.SampleLevel(sampLinear, i.uv - delta, 0.0).b;
+        float mixAmt = saturate(fx2.z * 0.85);
+        c.r = lerp(c.r, rShift, mixAmt);
+        c.b = lerp(c.b, bShift, mixAmt);
+    }
+
     c *= fx1.w;
     c = (c - 0.5) * fx2.x + 0.5;
     float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
@@ -245,7 +255,7 @@ float4 PSMain(VSOut i) : SV_Target
         {
             public float SrcW, SrcH, InvSrcW, InvSrcH;
             public float UpscaleMode, SharpenStrength, GlowStrength, Brightness;
-            public float Contrast, Saturation, Pad0, Pad1;
+            public float Contrast, Saturation, ChromaticShift, Pad1;
         }
 
         // ID3DBlob vtable delegates
@@ -389,6 +399,7 @@ float4 PSMain(VSOut i) : SV_Target
         public uint FeatureLevel { get; private set; }
         public bool ShaderActive { get { return _shaderActive; } }
         public string ShaderStatus { get { return _shaderStatus; } }
+        public float ChromaticShift { get; set; }
         public bool IsReady
         {
             get
@@ -966,6 +977,10 @@ float4 PSMain(VSOut i) : SV_Target
                     cb.Contrast = 1.05f;
                     cb.Saturation = 1.10f;
                 }
+                float cs = ChromaticShift;
+                if (cs < 0f || float.IsNaN(cs)) cs = 0f;
+                else if (cs > 1f) cs = 1f;
+                cb.ChromaticShift = cs;
                 Marshal.StructureToPtr(cb, _cbDataPtr, false);
                 _ctxUpdateSubresource(_d3dCtx, _cb, 0, IntPtr.Zero, _cbDataPtr, 0, 0);
 

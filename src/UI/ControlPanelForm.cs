@@ -66,8 +66,11 @@ namespace AlchemyWallpaper.UI
         private Panel _pageSystem;
 
         // Tab 0: Visuals & Upscale
+        private Font _compactComboFont;
+        private Label _lblStyle;
         private Label _lblUpscale;
         private Label _lblPacing;
+        private AeroComboBox _cmbStyle;
         private AeroComboBox _cmbUpscale;
         private AeroComboBox _cmbPacing;
         private AeroSlider _slRenderScale;
@@ -819,16 +822,38 @@ namespace AlchemyWallpaper.UI
             int colW = (innerW - colGap) / 2;
             int col2X = innerX + colW + colGap;
 
-            _lblUpscale = CreateFieldLabel(innerX, S(12), colW);
+            // 3-column dropdown row: Style | Upscaling | Frame Pacing (weighted for zero RU/EN ellipsis)
+            int ddGap = S(8);
+            int styleW = S(138);
+            int upscaleW = S(176);
+            int pacingW = Math.Max(S(150), innerW - styleW - upscaleW - ddGap * 2);
+            int upscaleX = innerX + styleW + ddGap;
+            int pacingX = upscaleX + upscaleW + ddGap;
+            _compactComboFont = new Font("Segoe UI", 8.5f, FontStyle.Regular);
+
+            _lblStyle = CreateFieldLabel(innerX, S(12), styleW);
+            _cmbStyle = new AeroComboBox();
+            _cmbStyle.Font = _compactComboFont;
+            _cmbStyle.Bounds = new Rectangle(innerX, S(32), styleW, S(28));
+            _cmbStyle.DropDownWidth = Math.Max(styleW, S(164));
+            _cmbStyle.SelectedIndexChanged += OnImmediateSettingChanged;
+
+            _lblUpscale = CreateFieldLabel(upscaleX, S(12), upscaleW);
             _cmbUpscale = new AeroComboBox();
-            _cmbUpscale.Bounds = new Rectangle(innerX, S(32), colW, S(28));
+            _cmbUpscale.Font = _compactComboFont;
+            _cmbUpscale.Bounds = new Rectangle(upscaleX, S(32), upscaleW, S(28));
+            _cmbUpscale.DropDownWidth = Math.Max(upscaleW, S(204));
             _cmbUpscale.SelectedIndexChanged += OnImmediateSettingChanged;
 
-            _lblPacing = CreateFieldLabel(col2X, S(12), colW);
+            _lblPacing = CreateFieldLabel(pacingX, S(12), pacingW);
             _cmbPacing = new AeroComboBox();
-            _cmbPacing.Bounds = new Rectangle(col2X, S(32), colW, S(28));
+            _cmbPacing.Font = _compactComboFont;
+            _cmbPacing.Bounds = new Rectangle(pacingX, S(32), pacingW, S(28));
+            _cmbPacing.DropDownWidth = Math.Max(pacingW, S(214));
             _cmbPacing.SelectedIndexChanged += OnImmediateSettingChanged;
 
+            _pageVisuals.Controls.Add(_lblStyle);
+            _pageVisuals.Controls.Add(_cmbStyle);
             _pageVisuals.Controls.Add(_lblUpscale);
             _pageVisuals.Controls.Add(_cmbUpscale);
             _pageVisuals.Controls.Add(_lblPacing);
@@ -1084,8 +1109,16 @@ namespace AlchemyWallpaper.UI
                 _tabSystem.Text = L10n.T(_lang, "tab.system");
 
                 // Tab 0: Visuals
+                _lblStyle.Text = L10n.T(_lang, "lbl.alchemy_style");
                 _lblUpscale.Text = L10n.T(_lang, "lbl.upscale_mode");
                 _lblPacing.Text = L10n.T(_lang, "lbl.frame_pacing");
+
+                int styleIdx = _cmbStyle.SelectedIndex >= 0 ? _cmbStyle.SelectedIndex : 0;
+                _cmbStyle.Items.Clear();
+                _cmbStyle.Items.Add(L10n.StyleName(_lang, AlchemyStyle.ClassicWmp));
+                _cmbStyle.Items.Add(L10n.StyleName(_lang, AlchemyStyle.PsychedelicFlow));
+                _cmbStyle.Items.Add(L10n.StyleName(_lang, AlchemyStyle.DeepTrance));
+                SelectComboIndex(_cmbStyle, styleIdx);
 
                 int upIdx = _cmbUpscale.SelectedIndex >= 0 ? _cmbUpscale.SelectedIndex : 3;
                 _cmbUpscale.Items.Clear();
@@ -1170,6 +1203,7 @@ namespace AlchemyWallpaper.UI
                     ApplyLocalization();
                 }
 
+                SelectComboIndex(_cmbStyle, (int)s.AlchemyStyle);
                 SelectComboIndex(_cmbUpscale, (int)s.UpscaleMode);
                 SelectComboIndex(_cmbPacing, (int)s.FramePacing);
                 SelectComboIndex(_cmbOscMode, (int)s.OscillationMode);
@@ -1308,6 +1342,7 @@ namespace AlchemyWallpaper.UI
             switch (index)
             {
                 case 0: // Classic WMP
+                    s.AlchemyStyle = AlchemyStyle.ClassicWmp;
                     s.UpscaleMode = UpscaleMode.Bicubic;
                     s.RenderScalePercent = 75;
                     s.SharpenStrength = 0.30f;
@@ -1320,6 +1355,7 @@ namespace AlchemyWallpaper.UI
                     s.OscEnergy = 0.80f;
                     break;
                 case 1: // Neon Crisp
+                    s.AlchemyStyle = AlchemyStyle.PsychedelicFlow;
                     s.UpscaleMode = UpscaleMode.BicubicSharpen;
                     s.RenderScalePercent = 85;
                     s.SharpenStrength = 0.78f;
@@ -1332,6 +1368,7 @@ namespace AlchemyWallpaper.UI
                     s.OscEnergy = 0.95f;
                     break;
                 case 2: // Midnight Chill
+                    s.AlchemyStyle = AlchemyStyle.DeepTrance;
                     s.UpscaleMode = UpscaleMode.Bicubic;
                     s.RenderScalePercent = 75;
                     s.SharpenStrength = 0.25f;
@@ -1345,6 +1382,7 @@ namespace AlchemyWallpaper.UI
                     s.OscEnergy = 0.60f;
                     break;
                 case 3: // Electric Pulse
+                    s.AlchemyStyle = AlchemyStyle.PsychedelicFlow;
                     s.UpscaleMode = UpscaleMode.BicubicSharpen;
                     s.RenderScalePercent = 80;
                     s.SharpenStrength = 0.65f;
@@ -1460,6 +1498,8 @@ namespace AlchemyWallpaper.UI
             AppSettings s = baseSettings != null ? baseSettings.Clone() : new AppSettings();
             s.Language = _lang;
 
+            if (_cmbStyle.SelectedIndex >= 0)
+                s.AlchemyStyle = (AlchemyStyle)_cmbStyle.SelectedIndex;
             if (_cmbUpscale.SelectedIndex >= 0)
                 s.UpscaleMode = (UpscaleMode)_cmbUpscale.SelectedIndex;
             if (_cmbPacing.SelectedIndex >= 0)
@@ -1568,6 +1608,11 @@ namespace AlchemyWallpaper.UI
                 if (_toolTip != null)
                 {
                     _toolTip.Dispose();
+                }
+                if (_compactComboFont != null)
+                {
+                    _compactComboFont.Dispose();
+                    _compactComboFont = null;
                 }
                 if (_ownsIcon && Icon != null)
                 {

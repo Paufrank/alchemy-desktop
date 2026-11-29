@@ -50,10 +50,10 @@ namespace AlchemyWallpaper.Core.Alchemy
             return Pack(110 + rng.Next(146), 80 + rng.Next(160), 110 + rng.Next(146));
         }
 
-        // Curated atmospheric WMP Alchemy starting pairs for deterministic showcase presets.
+        // Curated atmospheric WMP Alchemy starting pairs for deterministic showcase presets (0..4 classic, 5..7 psychedelic).
         public static void GetShowcaseColors(int presetIndex, out uint colorA, out uint colorB)
         {
-            switch (((presetIndex % 5) + 5) % 5)
+            switch (((presetIndex % 8) + 8) % 8)
             {
                 case 0: // Atom Balls · Comb Shear: smoky amethyst & pearl glacier
                     colorA = 0xFF9C7CB8u;
@@ -71,9 +71,21 @@ namespace AlchemyWallpaper.Core.Alchemy
                     colorA = 0xFF648AC6u;
                     colorB = 0xFFD8B884u;
                     break;
-                default: // Kaleidoscope · Stretch Shift: velvet plum & misty aquamarine
+                case 4: // Kaleidoscope · Stretch Shift: velvet plum & misty aquamarine
                     colorA = 0xFFB0689Eu;
                     colorB = 0xFF88C8CCu;
+                    break;
+                case 5: // Silk Lissajous · Hex Kaleidoscope: smoky indigo-amethyst & antique rose-gold
+                    colorA = 0xFF7C88CCu;
+                    colorB = 0xFFD8A896u;
+                    break;
+                case 6: // Atom Balls · Spiral Tunnel: oceanic misty teal & warm amber-pearl
+                    colorA = 0xFF6AB2BAu;
+                    colorB = 0xFFD8B682u;
+                    break;
+                default: // Wonder Wave · Liquid Oil: velvety plum-violet & muted sage-silver
+                    colorA = 0xFFA672B6u;
+                    colorB = 0xFF8AC4B6u;
                     break;
             }
         }

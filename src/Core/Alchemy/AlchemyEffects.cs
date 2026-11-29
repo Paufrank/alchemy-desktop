@@ -6,7 +6,8 @@ namespace AlchemyWallpaper.Core.Alchemy
     {
         AtomBalls = 0,
         SuperStar = 1,
-        WonderWave = 2
+        WonderWave = 2,
+        SilkLissajous = 3
     }
 
     public struct AlchemyAudioMetrics
@@ -18,6 +19,9 @@ namespace AlchemyWallpaper.Core.Alchemy
         public float Energy;
         public bool Beat;
         public bool BigBeat;
+        public bool KickOnset;
+        public bool SnareOnset;
+        public bool HighOnset;
     }
 
     // Authentic WMP Alchemy Pen (draw.ts:221-379):
@@ -447,7 +451,7 @@ namespace AlchemyWallpaper.Core.Alchemy
             int rBase = Math.Max(5, (int)Math.Round(_radius * Math.Max(0.45f, 0.45f + bass * 0.55f)));
             float alpha = Math.Max(0.42f, Math.Min(1.0f, bass));
 
-            if (m.Beat)
+            if (m.Beat || m.KickOnset)
             {
                 _flashFrames = 5;
                 _invertColors = !_invertColors;
@@ -568,7 +572,8 @@ namespace AlchemyWallpaper.Core.Alchemy
             float targetR = Math.Max(0.22f, m.Bass) * (height * 0.48f) * _scale;
             _smoothR += (targetR - _smoothR) * 0.28f;
 
-            _angle += (0.16f + m.MidHigh) * _maxSpin;
+            float highBoost = m.HighOnset ? 0.35f : 0f;
+            _angle += (0.16f + m.MidHigh + highBoost) * _maxSpin;
             if (_angle > Math.PI * 2.0) _angle -= (float)(Math.PI * 2.0);
             else if (_angle < 0f) _angle += (float)(Math.PI * 2.0);
 
@@ -699,6 +704,27 @@ namespace AlchemyWallpaper.Core.Alchemy
             _colorB.Reset(cB, AlchemyColor.RandomRgb(rng), 95, 1, rng);
         }
 
+        public void ConfigureLiquidWave(Random rng, int showcaseIndex)
+        {
+            _renderMode = 2;
+            _points = 128;
+            _sinLoops = 2;
+            _scaleMode = 0;
+            _scalePct = 0.13f;
+            _spin = 0.022f;
+            _spinMode = 1;
+            _bassFlex = false;
+            _mirrored = true;
+            _crossLine = true;
+            _crossMode = 0;
+            _rotation = 0.40f;
+            _rotation2 = 1.95f;
+            uint cA, cB;
+            AlchemyColor.GetShowcaseColors(showcaseIndex, out cA, out cB);
+            _colorA.Reset(cA, AlchemyColor.RandomRgb(rng), 85, 1, rng);
+            _colorB.Reset(cB, AlchemyColor.RandomRgb(rng), 95, 1, rng);
+        }
+
         public void OnResize(int oldWidth, int oldHeight, int newWidth, int newHeight)
         {
             // WonderWave coordinates are computed from center & diagonal each frame; preserve colors/angles intact
@@ -757,6 +783,137 @@ namespace AlchemyWallpaper.Core.Alchemy
         }
     }
 
+    // 4. Organic WMP-aesthetic SilkLissajous (harmonograph / stereo Lissajous silk curves):
+    // Uses pure-lerp AlchemyPen ink + moody AlchemyColorFader (zero neon!), gently shifting harmonic ratios on snare/hi-hat hits.
+    internal sealed class SilkLissajousEffect : IAlchemyDrawEffect
+    {
+        private static readonly float[] _ratioA = new float[] { 3f, 4f, 5f, 7f, 5f };
+        private static readonly float[] _ratioB = new float[] { 2f, 3f, 4f, 5f, 3f };
+
+        private readonly AlchemyColorFader _colorA;
+        private readonly AlchemyColorFader _colorB;
+        private readonly AlchemyColorFader _ramp = new AlchemyColorFader(0xFFFFFFFFu, 0xFFFFFFFFu, 10);
+
+        private int _ratioIdx;
+        private float _curFreqA;
+        private float _curFreqB;
+        private float _phase;
+        private float _phaseSpeed;
+        private float _rotAngle;
+        private float _rotSpeed;
+        private float _scale;
+        private int _shiftCooldown;
+
+        public AlchemyEffectKind Kind { get { return AlchemyEffectKind.SilkLissajous; } }
+        public string DisplayName { get { return "Silk Lissajous"; } }
+
+        public SilkLissajousEffect(Random rng)
+        {
+            _colorA = new AlchemyColorFader(90, rng);
+            _colorB = new AlchemyColorFader(90, rng);
+            Randomize(960, 540, rng, false, 5);
+        }
+
+        public void Randomize(int width, int height, Random rng, bool useShowcaseColors, int showcaseIndex)
+        {
+            _ratioIdx = rng.Next(_ratioA.Length);
+            _curFreqA = _ratioA[_ratioIdx];
+            _curFreqB = _ratioB[_ratioIdx];
+            _phase = (float)(rng.NextDouble() * Math.PI * 2.0);
+            _phaseSpeed = (0.018f + (float)rng.NextDouble() * 0.024f) * (rng.Next(2) == 0 ? 1f : -1f);
+            _rotAngle = (float)(rng.NextDouble() * Math.PI * 2.0);
+            _rotSpeed = (0.006f + (float)rng.NextDouble() * 0.012f) * (rng.Next(2) == 0 ? 1f : -1f);
+            _scale = 0.24f + (float)rng.NextDouble() * 0.11f;
+            _shiftCooldown = 0;
+
+            if (useShowcaseColors)
+            {
+                uint cA, cB;
+                AlchemyColor.GetShowcaseColors(showcaseIndex, out cA, out cB);
+                _colorA.Reset(cA, AlchemyColor.RandomRgb(rng), 85, 1, rng);
+                _colorB.Reset(cB, AlchemyColor.RandomRgb(rng), 100, 1, rng);
+            }
+            else
+            {
+                _colorA.Reset(AlchemyColor.RandomRgb(rng), AlchemyColor.RandomRgb(rng), 70 + rng.Next(80), 1, rng);
+                _colorB.Reset(AlchemyColor.RandomRgb(rng), AlchemyColor.RandomRgb(rng), 70 + rng.Next(80), 1, rng);
+            }
+        }
+
+        public void OnResize(int oldWidth, int oldHeight, int newWidth, int newHeight)
+        {
+            // Normalized geometry scales automatically to viewport dimensions; preserve colors, phase, and ratios
+        }
+
+        public unsafe void Render(uint* dst, int width, int height, ref AimpVisualData vd, ref AlchemyAudioMetrics m, float effectAlpha, Random rng)
+        {
+            if (effectAlpha <= 0.01f || vd.WaveForm == null || vd.WaveForm.Length < 1024) return;
+
+            if (_shiftCooldown > 0) _shiftCooldown--;
+            if ((m.SnareOnset || m.HighOnset) && _shiftCooldown == 0)
+            {
+                _ratioIdx = (_ratioIdx + 1) % _ratioA.Length;
+                _shiftCooldown = 18;
+            }
+
+            // Smoothly morph harmonic frequencies so the silk curve glides organically
+            float targetA = _ratioA[_ratioIdx];
+            float targetB = _ratioB[_ratioIdx];
+            _curFreqA += (targetA - _curFreqA) * 0.06f;
+            _curFreqB += (targetB - _curFreqB) * 0.06f;
+
+            _phase += _phaseSpeed * (0.7f + 0.9f * m.Energy);
+            _rotAngle += _rotSpeed * (0.6f + 1.1f * m.MidHigh);
+
+            _colorA.Step(1.0f, rng);
+            _colorB.Step(1.0f, rng);
+
+            float cx = width * 0.5f;
+            float cy = height * 0.5f;
+            float minDim = Math.Min(width, height);
+            float rxBase = minDim * (_scale * 1.18f) * (0.76f + 0.28f * Math.Max(0.20f, m.Bass));
+            float ryBase = minDim * (_scale * 1.02f) * (0.76f + 0.28f * Math.Max(0.20f, m.Bass));
+            float cosR = (float)Math.Cos(_rotAngle);
+            float sinR = (float)Math.Sin(_rotAngle);
+
+            const int steps = 128;
+            const double twoPi = Math.PI * 2.0;
+            int effA = (int)(effectAlpha * 195f);
+
+            _ramp.Reset(_colorA.Current, _colorB.Current, steps, 4, rng);
+            int prevX1 = 0, prevY1 = 0;
+
+            for (int i = 0; i <= steps; i++)
+            {
+                double u = (i / (double)steps) * twoPi;
+                int wIdx = (int)((i * 511L) / steps) & 511;
+                float wl = vd.WaveForm[wIdx];
+                float wr = vd.WaveForm[512 + wIdx];
+
+                float modL = 1.0f + 0.16f * wl;
+                float modR = 1.0f + 0.16f * wr;
+
+                // Single graceful translucent harmonograph silk curve (preserves rich obsidian negative space)
+                float lx = (float)Math.Sin(_curFreqA * u + _phase) * modL;
+                float ly = (float)Math.Sin(_curFreqB * u) * modR;
+                float px = lx * cosR - ly * sinR;
+                float py = lx * sinR + ly * cosR;
+                int x1 = (int)Math.Round(cx + px * rxBase);
+                int y1 = (int)Math.Round(cy + py * ryBase);
+
+                uint col = _ramp.Current;
+                if (i > 0)
+                {
+                    AlchemyPen.DrawLine(dst, width, height, prevX1, prevY1, x1, y1, col, 2, 56, effA);
+                }
+
+                prevX1 = x1;
+                prevY1 = y1;
+                _ramp.StepDiscrete();
+            }
+        }
+    }
+
     // Authentic WMP BassBounce non-cumulative output zoom spring (alchemy.ts:48-98).
     internal sealed class BassBounceSpring
     {
@@ -780,6 +937,15 @@ namespace AlchemyWallpaper.Core.Alchemy
         {
             _zoom = 1.0f;
             _frameCount = 0;
+        }
+
+        // Immediate display-rate (165 Hz) kick impulse so BassBounce reacts with zero 32 Hz wait!
+        public void TriggerKick(bool active)
+        {
+            if (!active) return;
+            _frameCount = 0;
+            float targetZoom = 1.0f - _bassJump;
+            if (targetZoom < _zoom) _zoom = targetZoom;
         }
 
         public void Step(bool active, bool bigBeat)

@@ -47,6 +47,17 @@ namespace AlchemyWallpaper.Core
             }
         }
 
+        public static string StyleName(string lang, AlchemyStyle style)
+        {
+            switch (style)
+            {
+                case AlchemyStyle.PsychedelicFlow: return Get(lang, "style.psychedelic");
+                case AlchemyStyle.DeepTrance: return Get(lang, "style.trance");
+                case AlchemyStyle.ClassicWmp:
+                default: return Get(lang, "style.classic");
+            }
+        }
+
         public static string UpscaleName(string lang, UpscaleMode mode)
         {
             switch (mode)
@@ -166,6 +177,10 @@ namespace AlchemyWallpaper.Core
             d.Add("preset.pulse", "Electric Pulse");
 
             // Visuals Tab Controls
+            d.Add("lbl.alchemy_style", "Стиль Alchemy");
+            d.Add("style.classic", "Classic WMP");
+            d.Add("style.psychedelic", "Психоделика");
+            d.Add("style.trance", "Глубокий транс");
             d.Add("lbl.upscale_mode", "Апскейл");
             d.Add("lbl.frame_pacing", "Частота кадров");
             d.Add("lbl.render_scale", "Масштаб рендера");
@@ -285,6 +300,10 @@ namespace AlchemyWallpaper.Core
             d.Add("preset.pulse", "Electric Pulse");
 
             // Visuals Tab Controls
+            d.Add("lbl.alchemy_style", "Alchemy Style");
+            d.Add("style.classic", "Classic WMP");
+            d.Add("style.psychedelic", "Psychedelic Flow");
+            d.Add("style.trance", "Deep Trance");
             d.Add("lbl.upscale_mode", "Upscaling");
             d.Add("lbl.frame_pacing", "Frame Pacing");
             d.Add("lbl.render_scale", "Render Scale");

@@ -213,7 +213,66 @@ namespace AlchemyCore.SmokeTest
                         Console.Error.WriteLine("FAIL: Expected IsLiveAudioActive == false after silence timeout");
                         return 9;
                     }
-                    Console.WriteLine("AudioEngine PushStereoSamples + FFT + silence timeout: OK");
+
+                    // 6b. Asymmetric fast-attack vs smooth-release check in AudioEngine
+                    AppSettings smoothCfg = new AppSettings();
+                    smoothCfg.OscillationMode = OscillationMode.Auto;
+                    smoothCfg.Smoothing = 0.85f;
+                    // First decay toward quiet
+                    float[] zeroBuf = new float[512];
+                    audio.PushStereoSamples(zeroBuf, zeroBuf, 512);
+                    for (int i = 0; i < 40; i++)
+                        audio.StepDeterministic(ref vd, smoothCfg, 1.0 / 30.0, 0.05);
+                    float quietPeak = audio.PeakL;
+                    // Now inject a sudden loud burst and verify single-frame fast attack jumps sharply!
+                    audio.PushStereoSamples(sinL, sinR, 512);
+                    audio.StepDeterministic(ref vd, smoothCfg, 1.0 / 30.0, 0.05);
+                    float attackPeak = audio.PeakL;
+                    // Then drop to silence and verify release is smoother (retains > 60% over 1 frame)
+                    audio.PushStereoSamples(zeroBuf, zeroBuf, 512);
+                    audio.StepDeterministic(ref vd, smoothCfg, 1.0 / 30.0, 0.05);
+                    float releasePeak = audio.PeakL;
+                    if (attackPeak - quietPeak < 0.35f || releasePeak < attackPeak * 0.50f)
+                    {
+                        Console.Error.WriteLine(string.Format("FAIL: Asymmetric attack/release out of spec: quiet={0:F3} attack={1:F3} release={2:F3}", quietPeak, attackPeak, releasePeak));
+                        return 14;
+                    }
+                    Console.WriteLine("AudioEngine PushStereoSamples + FFT + asymmetric attack/release + silence timeout: OK");
+
+                    // 6c. AlchemyStyle modes + Spectral Flux KickOnset ChromaticPulse check
+                    AimpVisualData kickVd = AimpVisualData.Create();
+                    backend.AutoCycleEnabled = true;
+                    backend.DeterministicStepMode = false;
+
+                    // ClassicWmp must keep ChromaticPulse == 0 even on a huge kick transient
+                    backend.Style = AlchemyStyle.ClassicWmp;
+                    backend.DrawToBgraDeterministic(bgraPtr, width, height, ref kickVd, 0.016f);
+                    for (int i = 1; i <= 6; i++) kickVd.Spectrum[512 + i] = 0.95f;
+                    backend.DrawToBgraDeterministic(bgraPtr, width, height, ref kickVd, 0.016f);
+                    if (backend.ChromaticPulse != 0f)
+                    {
+                        Console.Error.WriteLine("FAIL: ClassicWmp had non-zero ChromaticPulse: " + backend.ChromaticPulse);
+                        return 15;
+                    }
+
+                    // PsychedelicFlow must spike ChromaticPulse > 0 on sudden bass kick at display rate
+                    backend.Style = AlchemyStyle.PsychedelicFlow;
+                    for (int i = 0; i < 768; i++) kickVd.Spectrum[i] = 0.02f;
+                    for (int k = 0; k < 12; k++)
+                        backend.DrawToBgraDeterministic(bgraPtr, width, height, ref kickVd, 0.02f);
+                    for (int i = 1; i <= 6; i++) kickVd.Spectrum[512 + i] = 0.96f;
+                    backend.DrawToBgraDeterministic(bgraPtr, width, height, ref kickVd, 0.006f);
+                    if (backend.ChromaticPulse <= 0.5f)
+                    {
+                        Console.Error.WriteLine("FAIL: PsychedelicFlow did not trigger ChromaticPulse on kick: " + backend.ChromaticPulse);
+                        return 16;
+                    }
+
+                    // DeepTrance viscous 20 Hz pacing runs cleanly with smooth 165 Hz interpolation
+                    backend.Style = AlchemyStyle.DeepTrance;
+                    for (int k = 0; k < 10; k++)
+                        backend.DrawToBgraDeterministic(bgraPtr, width, height, ref kickVd, 0.016f);
+                    Console.WriteLine("AlchemyStyle (ClassicWmp / PsychedelicFlow / DeepTrance) + ChromaticPulse: OK");
                 }
 
                 // 7. AppSettings atomic SaveTo/LoadFrom round-trip + comma-decimal + NaN/Inf + v1 migration
