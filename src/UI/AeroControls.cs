@@ -2,6 +2,7 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace AlchemyWallpaper.UI
@@ -1896,6 +1897,415 @@ namespace AlchemyWallpaper.UI
                 if (_vuDimBrush != null) _vuDimBrush.Dispose();
             }
             base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>
+    /// Procedural 32x32 ARGB Frutiger Aero crystal-glass cursor set (Arrow + Hand)
+    /// created via Win32 CreateIconIndirect with zero external .cur files and
+    /// explicit HICON/HBITMAP cleanup.
+    /// </summary>
+    internal sealed class AeroCursorSet : IDisposable
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ICONINFO
+        {
+            [MarshalAs(UnmanagedType.Bool)]
+            public bool fIcon;
+            public int xHotspot;
+            public int yHotspot;
+            public IntPtr hbmMask;
+            public IntPtr hbmColor;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr CreateIconIndirect(ref ICONINFO piconinfo);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool DestroyIcon(IntPtr hIcon);
+
+        [DllImport("gdi32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool DeleteObject(IntPtr hObject);
+
+        private IntPtr _hArrow;
+        private IntPtr _hHand;
+        private Cursor _arrow;
+        private Cursor _hand;
+        private bool _disposed;
+
+        public Cursor Arrow
+        {
+            get { return _arrow != null ? _arrow : Cursors.Default; }
+        }
+
+        public Cursor Hand
+        {
+            get { return _hand != null ? _hand : Cursors.Hand; }
+        }
+
+        public bool HasCustomCursors
+        {
+            get { return _hArrow != IntPtr.Zero && _hHand != IntPtr.Zero; }
+        }
+
+        public AeroCursorSet()
+        {
+            CreateCursor(RenderArrowBitmap32(), 3, 2, out _hArrow, out _arrow);
+            CreateCursor(RenderHandBitmap32(), 10, 3, out _hHand, out _hand);
+        }
+
+        private static void CreateCursor(Bitmap bmp32, int hotX, int hotY, out IntPtr hCursor, out Cursor cursor)
+        {
+            hCursor = IntPtr.Zero;
+            cursor = null;
+            if (bmp32 == null)
+                return;
+
+            IntPtr hColor = IntPtr.Zero;
+            IntPtr hMask = IntPtr.Zero;
+            try
+            {
+                hColor = bmp32.GetHbitmap(Color.FromArgb(0, 0, 0, 0));
+                using (Bitmap maskBmp = new Bitmap(bmp32.Width, bmp32.Height, PixelFormat.Format32bppArgb))
+                {
+                    hMask = maskBmp.GetHbitmap(Color.FromArgb(0, 0, 0, 0));
+                }
+
+                ICONINFO info = new ICONINFO();
+                info.fIcon = false;
+                info.xHotspot = hotX;
+                info.yHotspot = hotY;
+                info.hbmMask = hMask;
+                info.hbmColor = hColor;
+
+                hCursor = CreateIconIndirect(ref info);
+                if (hCursor != IntPtr.Zero)
+                {
+                    cursor = new Cursor(hCursor);
+                }
+            }
+            catch
+            {
+                if (hCursor != IntPtr.Zero)
+                {
+                    DestroyIcon(hCursor);
+                    hCursor = IntPtr.Zero;
+                }
+                cursor = null;
+            }
+            finally
+            {
+                if (hColor != IntPtr.Zero) DeleteObject(hColor);
+                if (hMask != IntPtr.Zero) DeleteObject(hMask);
+                bmp32.Dispose();
+            }
+        }
+
+        private static Bitmap RenderSupersampled32(Action<Graphics> paint128)
+        {
+            using (Bitmap hi = new Bitmap(128, 128, PixelFormat.Format32bppArgb))
+            {
+                using (Graphics g = Graphics.FromImage(hi))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.CompositingQuality = CompositingQuality.HighQuality;
+                    g.Clear(Color.Transparent);
+                    paint128(g);
+                }
+
+                Bitmap dst = new Bitmap(32, 32, PixelFormat.Format32bppArgb);
+                using (Graphics g = Graphics.FromImage(dst))
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.CompositingQuality = CompositingQuality.HighQuality;
+                    g.Clear(Color.Transparent);
+                    g.DrawImage(hi, new Rectangle(0, 0, 32, 32), new Rectangle(0, 0, 128, 128), GraphicsUnit.Pixel);
+                }
+                return dst;
+            }
+        }
+
+        internal static Bitmap RenderArrowBitmap32()
+        {
+            return RenderSupersampled32(PaintArrow128);
+        }
+
+        internal static Bitmap RenderHandBitmap32()
+        {
+            return RenderSupersampled32(PaintHand128);
+        }
+
+        private static void PaintArrow128(Graphics g)
+        {
+            // Hotspot at (3, 2) in 32x32 => (12, 8) in 128x128
+            PointF[] pts = new PointF[]
+            {
+                new PointF(12f, 8f),
+                new PointF(12f, 98f),
+                new PointF(35f, 77f),
+                new PointF(51f, 114f),
+                new PointF(67f, 107f),
+                new PointF(51f, 71f),
+                new PointF(84f, 71f)
+            };
+
+            using (GraphicsPath shape = new GraphicsPath())
+            {
+                shape.AddPolygon(pts);
+
+                // Soft cyan outer crystal aura
+                using (Pen glowWide = new Pen(Color.FromArgb(46, 72, 218, 255), 14f))
+                using (Pen glowMid = new Pen(Color.FromArgb(74, 110, 232, 255), 8f))
+                {
+                    glowWide.LineJoin = LineJoin.Round;
+                    glowMid.LineJoin = LineJoin.Round;
+                    g.DrawPath(glowWide, shape);
+                    g.DrawPath(glowMid, shape);
+                }
+
+                // Translucent Frutiger Aero ice-aqua to sapphire crystal body
+                using (LinearGradientBrush body = new LinearGradientBrush(
+                    new PointF(10f, 8f),
+                    new PointF(76f, 114f),
+                    Color.FromArgb(236, 198, 246, 255),
+                    Color.FromArgb(228, 14, 96, 198)))
+                {
+                    ColorBlend cb = new ColorBlend(3);
+                    cb.Colors = new Color[]
+                    {
+                        Color.FromArgb(242, 212, 250, 255),
+                        Color.FromArgb(226, 46, 186, 255),
+                        Color.FromArgb(230, 14, 84, 182)
+                    };
+                    cb.Positions = new float[] { 0f, 0.45f, 1f };
+                    body.InterpolationColors = cb;
+                    g.FillPath(body, shape);
+                }
+
+                // Clipped upper-left glass specular highlight & lower cyan caustic bounce
+                GraphicsState state = g.Save();
+                try
+                {
+                    g.SetClip(shape);
+
+                    // Sharp diagonal glass facet reflection along upper-left edge
+                    PointF[] facet = new PointF[]
+                    {
+                        new PointF(12f, 8f),
+                        new PointF(12f, 86f),
+                        new PointF(40f, 52f),
+                        new PointF(78f, 66f)
+                    };
+                    using (LinearGradientBrush spec = new LinearGradientBrush(
+                        new PointF(12f, 8f),
+                        new PointF(64f, 68f),
+                        Color.FromArgb(220, 255, 255, 255),
+                        Color.FromArgb(18, 255, 255, 255)))
+                    {
+                        g.FillPolygon(spec, facet);
+                    }
+
+                    // Bottom aqua internal glow bounce
+                    using (LinearGradientBrush bounce = new LinearGradientBrush(
+                        new RectangleF(10f, 60f, 76f, 56f),
+                        Color.FromArgb(0, 120, 245, 255),
+                        Color.FromArgb(135, 130, 248, 255),
+                        LinearGradientMode.Vertical))
+                    {
+                        g.FillRectangle(bounce, 10f, 60f, 76f, 56f);
+                    }
+                }
+                finally
+                {
+                    g.Restore(state);
+                }
+
+                // Crisp dark-sapphire outer contour + bright ice-white inner rim
+                using (Pen darkRim = new Pen(Color.FromArgb(225, 8, 30, 68), 6.2f))
+                using (Pen lightRim = new Pen(Color.FromArgb(248, 224, 252, 255), 3.0f))
+                {
+                    darkRim.LineJoin = LineJoin.Round;
+                    lightRim.LineJoin = LineJoin.Round;
+                    g.DrawPath(darkRim, shape);
+                    g.DrawPath(lightRim, shape);
+                }
+            }
+        }
+
+        private static void PaintHand128(Graphics g)
+        {
+            // Hotspot at (10, 3) in 32x32 => (40, 12) in 128x128 (index fingertip)
+            using (GraphicsPath hand = new GraphicsPath())
+            {
+                // Index finger tip arc (centered at x=40, y=18, r=9)
+                hand.AddArc(31f, 10f, 18f, 18f, 180f, 180f);
+                // Down right side of index finger to middle knuckle
+                hand.AddLine(49f, 19f, 49f, 46f);
+                // Middle finger bump
+                hand.AddArc(49f, 38f, 17f, 16f, 180f, 180f);
+                // Ring finger bump
+                hand.AddArc(66f, 42f, 16f, 16f, 180f, 180f);
+                // Pinky finger bump
+                hand.AddArc(82f, 48f, 15f, 16f, 180f, 180f);
+                // Right palm side smoothly curving into wrist
+                hand.AddBezier(97f, 56f, 99f, 82f, 91f, 102f, 80f, 114f);
+                // Cuff bottom
+                hand.AddLine(80f, 114f, 42f, 114f);
+                // Left wrist curving up into thumb
+                hand.AddBezier(42f, 114f, 34f, 100f, 24f, 92f, 14f, 75f);
+                // Rounded thumb tip
+                hand.AddArc(10f, 57f, 18f, 18f, 140f, 155f);
+                // Thumb inner web up to index finger base
+                hand.AddLine(25f, 59f, 31f, 65f);
+                hand.AddLine(31f, 65f, 31f, 19f);
+                hand.CloseFigure();
+
+                // Soft cyan outer crystal aura
+                using (Pen glowWide = new Pen(Color.FromArgb(46, 72, 218, 255), 14f))
+                using (Pen glowMid = new Pen(Color.FromArgb(74, 110, 232, 255), 8f))
+                {
+                    glowWide.LineJoin = LineJoin.Round;
+                    glowMid.LineJoin = LineJoin.Round;
+                    g.DrawPath(glowWide, hand);
+                    g.DrawPath(glowMid, hand);
+                }
+
+                // Translucent Frutiger Aero crystal-aqua body
+                using (LinearGradientBrush body = new LinearGradientBrush(
+                    new PointF(14f, 10f),
+                    new PointF(92f, 116f),
+                    Color.FromArgb(240, 206, 248, 255),
+                    Color.FromArgb(228, 14, 92, 194)))
+                {
+                    ColorBlend cb = new ColorBlend(3);
+                    cb.Colors = new Color[]
+                    {
+                        Color.FromArgb(242, 212, 250, 255),
+                        Color.FromArgb(228, 46, 190, 255),
+                        Color.FromArgb(230, 14, 84, 182)
+                    };
+                    cb.Positions = new float[] { 0f, 0.48f, 1f };
+                    body.InterpolationColors = cb;
+                    g.FillPath(body, hand);
+                }
+
+                // Clipped upper glass specular highlight & subtle finger creases
+                GraphicsState state = g.Save();
+                try
+                {
+                    g.SetClip(hand);
+
+                    RectangleF glossRect = new RectangleF(10f, 10f, 88f, 56f);
+                    using (LinearGradientBrush spec = new LinearGradientBrush(
+                        glossRect,
+                        Color.FromArgb(215, 255, 255, 255),
+                        Color.FromArgb(14, 255, 255, 255),
+                        LinearGradientMode.Vertical))
+                    {
+                        g.FillEllipse(spec, 16f, 6f, 74f, 66f);
+                    }
+
+                    using (LinearGradientBrush bounce = new LinearGradientBrush(
+                        new RectangleF(24f, 76f, 74f, 40f),
+                        Color.FromArgb(0, 120, 245, 255),
+                        Color.FromArgb(135, 130, 248, 255),
+                        LinearGradientMode.Vertical))
+                    {
+                        g.FillRectangle(bounce, 24f, 76f, 74f, 40f);
+                    }
+
+                    // Subtle etched glass finger crease lines for instant readability
+                    using (Pen crease = new Pen(Color.FromArgb(155, 10, 48, 104), 3.4f))
+                    {
+                        crease.StartCap = LineCap.Round;
+                        crease.EndCap = LineCap.Round;
+                        g.DrawLine(crease, 49f, 46f, 49f, 68f);
+                        g.DrawLine(crease, 66f, 49f, 66f, 71f);
+                        g.DrawLine(crease, 82f, 55f, 82f, 74f);
+                    }
+                }
+                finally
+                {
+                    g.Restore(state);
+                }
+
+                // Crisp dark-sapphire outer contour + bright ice-white inner highlight
+                using (Pen darkRim = new Pen(Color.FromArgb(225, 8, 30, 68), 6.2f))
+                using (Pen lightRim = new Pen(Color.FromArgb(248, 224, 252, 255), 3.0f))
+                {
+                    darkRim.LineJoin = LineJoin.Round;
+                    lightRim.LineJoin = LineJoin.Round;
+                    g.DrawPath(darkRim, hand);
+                    g.DrawPath(lightRim, hand);
+                }
+            }
+        }
+
+        internal static Bitmap RenderPreviewBitmap()
+        {
+            Bitmap preview = new Bitmap(360, 176, PixelFormat.Format32bppArgb);
+            using (Bitmap arrow = RenderArrowBitmap32())
+            using (Bitmap hand = RenderHandBitmap32())
+            using (Graphics g = Graphics.FromImage(preview))
+            using (LinearGradientBrush bg = new LinearGradientBrush(
+                new Rectangle(0, 0, preview.Width, preview.Height),
+                AeroTheme.CanvasTop,
+                AeroTheme.CanvasBottom,
+                LinearGradientMode.Vertical))
+            using (Font f = new Font("Segoe UI Semibold", 8.5f, FontStyle.Regular))
+            using (Pen border = new Pen(AeroTheme.CardBorder, 1f))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.FillRectangle(bg, 0, 0, preview.Width, preview.Height);
+                g.DrawRectangle(border, 0, 0, preview.Width - 1, preview.Height - 1);
+
+                // 4x nearest-neighbor pixel zoom + 1x native side-by-side
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.DrawImage(arrow, new Rectangle(18, 28, 128, 128));
+                g.DrawImage(hand, new Rectangle(194, 28, 128, 128));
+
+                g.DrawImageUnscaled(arrow, 150, 122);
+                g.DrawImageUnscaled(hand, 324, 122);
+
+                TextRenderer.DrawText(g, "Aero Arrow (32x32, 4x + 1x)", f, new Rectangle(12, 6, 172, 20), AeroTheme.CyanGlow, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(g, "Aero Hand (32x32, 4x + 1x)", f, new Rectangle(188, 6, 168, 20), AeroTheme.CyanGlow, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+            }
+            return preview;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+
+            _disposed = true;
+
+            if (_arrow != null)
+            {
+                _arrow.Dispose();
+                _arrow = null;
+            }
+            if (_hand != null)
+            {
+                _hand.Dispose();
+                _hand = null;
+            }
+            if (_hArrow != IntPtr.Zero)
+            {
+                DestroyIcon(_hArrow);
+                _hArrow = IntPtr.Zero;
+            }
+            if (_hHand != IntPtr.Zero)
+            {
+                DestroyIcon(_hHand);
+                _hHand = IntPtr.Zero;
+            }
         }
     }
 }

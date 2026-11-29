@@ -25,6 +25,7 @@ namespace AlchemyWallpaper.UI
         private readonly Timer _statusTimer;
         private readonly Timer _saveDebounceTimer;
         private readonly ToolTip _toolTip;
+        private readonly AeroCursorSet _aeroCursors;
         private readonly bool _ownsIcon;
         private readonly float _dpiScale;
 
@@ -162,7 +163,11 @@ namespace AlchemyWallpaper.UI
             _toolTip.ReshowDelay = 200;
             _toolTip.AutoPopDelay = 4500;
 
+            _aeroCursors = new AeroCursorSet();
+            Cursor = _aeroCursors.Arrow;
+
             BuildUi();
+            ApplyAeroCursors(this);
             ApplyLocalization();
             SelectTab(0);
 
@@ -1225,6 +1230,7 @@ namespace AlchemyWallpaper.UI
                 _tglStartMinimized.SetCheckedSilent(s.StartMinimized);
 
                 UpdateConditionalHighlights(s);
+                SetActivePresetHighlight(DetectMatchingPreset(s));
             }
             finally
             {
@@ -1351,6 +1357,7 @@ namespace AlchemyWallpaper.UI
                     s.Contrast = 1.05f;
                     s.Saturation = 1.05f;
                     s.OscillationMode = OscillationMode.Auto;
+                    s.Smoothing = 0.60f;
                     s.OscSpeed = 1.00f;
                     s.OscEnergy = 0.80f;
                     break;
@@ -1405,6 +1412,81 @@ namespace AlchemyWallpaper.UI
             SyncFromController();
         }
 
+        private static bool Near(float a, float b)
+        {
+            return Math.Abs(a - b) <= 0.015f;
+        }
+
+        private static int DetectMatchingPreset(AppSettings s)
+        {
+            if (s == null) return -1;
+
+            if (s.AlchemyStyle == AlchemyStyle.ClassicWmp
+                && s.UpscaleMode == UpscaleMode.Bicubic
+                && s.RenderScalePercent == 75
+                && Near(s.SharpenStrength, 0.30f)
+                && Near(s.GlowStrength, 0.22f)
+                && Near(s.Brightness, 1.00f)
+                && Near(s.Contrast, 1.05f)
+                && Near(s.Saturation, 1.05f)
+                && s.OscillationMode == OscillationMode.Auto
+                && Near(s.Smoothing, 0.60f)
+                && Near(s.OscSpeed, 1.00f)
+                && Near(s.OscEnergy, 0.80f))
+            {
+                return 0;
+            }
+
+            if (s.AlchemyStyle == AlchemyStyle.PsychedelicFlow
+                && s.UpscaleMode == UpscaleMode.BicubicSharpen
+                && s.RenderScalePercent == 85
+                && Near(s.SharpenStrength, 0.78f)
+                && Near(s.GlowStrength, 0.45f)
+                && Near(s.Brightness, 1.06f)
+                && Near(s.Contrast, 1.18f)
+                && Near(s.Saturation, 1.42f)
+                && s.OscillationMode == OscillationMode.Auto
+                && Near(s.OscSpeed, 1.15f)
+                && Near(s.OscEnergy, 0.95f))
+            {
+                return 1;
+            }
+
+            if (s.AlchemyStyle == AlchemyStyle.DeepTrance
+                && s.UpscaleMode == UpscaleMode.Bicubic
+                && s.RenderScalePercent == 75
+                && Near(s.SharpenStrength, 0.25f)
+                && Near(s.GlowStrength, 0.38f)
+                && Near(s.Brightness, 0.92f)
+                && Near(s.Contrast, 1.04f)
+                && Near(s.Saturation, 1.08f)
+                && s.OscillationMode == OscillationMode.AmbientChill
+                && Near(s.Smoothing, 0.78f)
+                && Near(s.OscSpeed, 0.65f)
+                && Near(s.OscEnergy, 0.60f))
+            {
+                return 2;
+            }
+
+            if (s.AlchemyStyle == AlchemyStyle.PsychedelicFlow
+                && s.UpscaleMode == UpscaleMode.BicubicSharpen
+                && s.RenderScalePercent == 80
+                && Near(s.SharpenStrength, 0.65f)
+                && Near(s.GlowStrength, 0.55f)
+                && Near(s.Brightness, 1.05f)
+                && Near(s.Contrast, 1.16f)
+                && Near(s.Saturation, 1.32f)
+                && s.OscillationMode == OscillationMode.SynthPulse
+                && Near(s.Smoothing, 0.45f)
+                && Near(s.OscSpeed, 1.45f)
+                && Near(s.OscEnergy, 1.25f))
+            {
+                return 3;
+            }
+
+            return -1;
+        }
+
         private void SetActivePresetHighlight(int index)
         {
             _activePresetIndex = index;
@@ -1418,8 +1500,8 @@ namespace AlchemyWallpaper.UI
         {
             if (_suppressEvents) return;
 
-            SetActivePresetHighlight(-1);
             AppSettings updated = ReadSettingsFromUi();
+            SetActivePresetHighlight(DetectMatchingPreset(updated));
             UpdateConditionalHighlights(updated);
             _hasPendingSave = false;
             _saveDebounceTimer.Stop();
@@ -1431,8 +1513,9 @@ namespace AlchemyWallpaper.UI
         {
             if (_suppressEvents) return;
 
-            if (_activePresetIndex != -1) SetActivePresetHighlight(-1);
             AppSettings updated = ReadSettingsFromUi();
+            int match = DetectMatchingPreset(updated);
+            if (_activePresetIndex != match) SetActivePresetHighlight(match);
             _controller.ApplySettings(updated, false);
 
             _hasPendingSave = true;
@@ -1586,10 +1669,62 @@ namespace AlchemyWallpaper.UI
             }
         }
 
+        private void ApplyAeroCursors(Control parent)
+        {
+            if (_aeroCursors == null || parent == null)
+                return;
+
+            for (int i = 0; i < parent.Controls.Count; i++)
+            {
+                Control child = parent.Controls[i];
+                if (child is AeroOrbButton
+                    || child is AeroPillButton
+                    || child is AeroLangToggle
+                    || child is AeroSlider
+                    || child is AeroToggle
+                    || child is AeroComboBox)
+                {
+                    child.Cursor = _aeroCursors.Hand;
+                }
+                else
+                {
+                    child.Cursor = _aeroCursors.Arrow;
+                }
+
+                if (child.HasChildren)
+                {
+                    ApplyAeroCursors(child);
+                }
+            }
+        }
+
+        private static void ResetCursorsToDefault(Control parent)
+        {
+            if (parent == null)
+                return;
+
+            try
+            {
+                parent.Cursor = Cursors.Default;
+                for (int i = 0; i < parent.Controls.Count; i++)
+                {
+                    ResetCursorsToDefault(parent.Controls[i]);
+                }
+            }
+            catch
+            {
+            }
+        }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
+                ResetCursorsToDefault(this);
+                if (_aeroCursors != null)
+                {
+                    _aeroCursors.Dispose();
+                }
                 if (_previewTimer != null)
                 {
                     _previewTimer.Stop();

@@ -100,22 +100,22 @@ namespace AlchemyWallpaper.Core
             }
         }
 
-        // Resets visual, audio, and system settings to defaults while preserving the user's current Language.
+        // Resets visual, audio, and system settings to exact Classic WMP defaults while preserving Language.
         public void ResetDefaults()
         {
             AlchemyStyle = AlchemyStyle.ClassicWmp;
             OscillationMode = OscillationMode.Auto;
-            UpscaleMode = UpscaleMode.BicubicSharpen;
+            UpscaleMode = UpscaleMode.Bicubic;
             FramePacing = FramePacingMode.VSync;
             RenderScalePercent = 75;
-            SharpenStrength = 0.55f;
-            Brightness = 1.0f;
+            SharpenStrength = 0.30f;
+            Brightness = 1.00f;
             Contrast = 1.05f;
-            Saturation = 1.10f;
-            GlowStrength = 0.25f;
-            AudioGain = 1.0f;
+            Saturation = 1.05f;
+            GlowStrength = 0.22f;
+            AudioGain = 1.00f;
             Smoothing = 0.60f;
-            OscSpeed = 1.0f;
+            OscSpeed = 1.00f;
             OscEnergy = 0.80f;
             SilenceTimeoutSec = 1.5f;
             AutoPauseFullscreen = true;
@@ -161,7 +161,7 @@ namespace AlchemyWallpaper.Core
             if ((int)OscillationMode < 0 || (int)OscillationMode > 5)
                 OscillationMode = OscillationMode.Auto;
             if ((int)UpscaleMode < 0 || (int)UpscaleMode > 3)
-                UpscaleMode = UpscaleMode.BicubicSharpen;
+                UpscaleMode = UpscaleMode.Bicubic;
             if ((int)FramePacing < 0 || (int)FramePacing > 4)
                 FramePacing = FramePacingMode.VSync;
 

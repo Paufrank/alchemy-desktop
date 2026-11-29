@@ -113,6 +113,11 @@ namespace AlchemyWallpaper.Core.Alchemy
             get { return _chromaticPulse; }
         }
 
+        public float BassBounceZoom
+        {
+            get { return _bassBounce.Zoom; }
+        }
+
         public AlchemyStyle Style
         {
             get { return _style; }
@@ -692,8 +697,20 @@ namespace AlchemyWallpaper.Core.Alchemy
             {
                 _kickCooldownSec = 0.14f;
                 _pendingKick = true;
-                // Immediate 165 Hz BassBounce spring impulse + ChromaticPulse (zero 32 Hz wait!)
-                _bassBounce.TriggerKick(_bassBounceActive);
+
+                // Trigger gentle BassBounce ONLY on genuine strong low-frequency hits (sub > 0.32 & peak > 0.28)
+                float peakMax = (vd.Peaks != null && vd.Peaks.Length >= 2)
+                    ? Math.Max(vd.Peaks[0], vd.Peaks[1])
+                    : 0f;
+                if (sub > 0.32f && peakMax > 0.28f)
+                {
+                    float kickStrength = Clamp01((sub - 0.30f) / 0.55f) * Clamp01((peakMax - 0.25f) / 0.55f);
+                    float maxZoomPct = _style == AlchemyStyle.ClassicWmp
+                        ? 0.028f
+                        : (_style == AlchemyStyle.DeepTrance ? 0.032f : 0.045f);
+                    _bassBounce.TriggerKick(_bassBounceActive, kickStrength, maxZoomPct);
+                }
+
                 if (_style == AlchemyStyle.PsychedelicFlow)
                     _chromaticPulse = 1.0f;
                 else if (_style == AlchemyStyle.DeepTrance)
@@ -711,6 +728,9 @@ namespace AlchemyWallpaper.Core.Alchemy
                 _highCooldownSec = 0.09f;
                 _pendingHigh = true;
             }
+
+            // Smooth cushioned display-rate spring update (rests strictly at 1.0f without kicks)
+            _bassBounce.UpdateDisplayRate(dtSec, _bassBounceActive);
         }
 
         // Returns temporal blend factor [0..256] between _prevSim (0) and _currSim (256).
@@ -786,8 +806,6 @@ namespace AlchemyWallpaper.Core.Alchemy
 
             if (_autoCycleEnabled)
                 AdvanceAsyncScheduler();
-
-            _bassBounce.Step(_bassBounceActive, m.BigBeat);
 
             // 1. Run exact WMP ShiftMoveBits ONCE per sim tick: _currSim -> _workSim
             _kernel.ApplyFeedback(_currSim, _workSim, _width, _height);
@@ -873,7 +891,7 @@ namespace AlchemyWallpaper.Core.Alchemy
             int h = _height;
             int count = w * h;
             float zoom = _bassBounce.Zoom;
-            bool useZoom = (zoom < 0.996f);
+            bool useZoom = (zoom < 0.999f);
             bool parallel = (count >= 500000);
 
             fixed (uint* pPrev = _prevSim)

@@ -914,61 +914,67 @@ namespace AlchemyWallpaper.Core.Alchemy
         }
     }
 
-    // Authentic WMP BassBounce non-cumulative output zoom spring (alchemy.ts:48-98).
+    // Gentle, strictly kick-driven non-cumulative output zoom spring.
+    // Rests strictly at 1.0f with no audio (zero unmotivated idle breathing), cushioned ~30ms attack & ~180ms release,
+    // capped at a subtle 2.5%-4.5% max zoom so there is never an alarming 1-frame jump-scare.
     internal sealed class BassBounceSpring
     {
-        private float _bassJump = 0.16f;
-        private float _hover = 0.08f;
-        private int _bouncePeriod = 36;
-        private int _frameCount;
+        private float _maxJump = 0.032f;
         private float _zoom = 1.0f;
+        private float _zoomTarget = 1.0f;
 
         public float Zoom { get { return _zoom; } }
 
         public void Randomize(Random rng)
         {
-            _bassJump = 0.12f + (float)rng.NextDouble() * 0.11f;
-            _hover = 0.04f + (float)rng.NextDouble() * 0.10f;
-            _bouncePeriod = 26 + rng.Next(30);
-            _frameCount = 0;
+            _maxJump = 0.025f + (float)rng.NextDouble() * 0.020f; // 2.5%..4.5% subtle max zoom
         }
 
         public void ResetFlat()
         {
             _zoom = 1.0f;
-            _frameCount = 0;
+            _zoomTarget = 1.0f;
         }
 
-        // Immediate display-rate (165 Hz) kick impulse so BassBounce reacts with zero 32 Hz wait!
-        public void TriggerKick(bool active)
+        // Cushioned musical kick target (never teleports _zoom in 1 frame).
+        public void TriggerKick(bool active, float kickStrength, float maxZoomPct)
         {
-            if (!active) return;
-            _frameCount = 0;
-            float targetZoom = 1.0f - _bassJump;
-            if (targetZoom < _zoom) _zoom = targetZoom;
+            if (!active || kickStrength <= 0f || maxZoomPct <= 0f) return;
+            if (kickStrength > 1f) kickStrength = 1f;
+            float cap = _maxJump < maxZoomPct ? _maxJump : maxZoomPct;
+            if (cap > 0.045f) cap = 0.045f;
+            float target = 1.0f - (kickStrength * cap);
+            if (target < 0.955f) target = 0.955f;
+            if (target < _zoomTarget) _zoomTarget = target;
         }
 
-        public void Step(bool active, bool bigBeat)
+        // Smooth display-rate spring update (~30ms cushioned attack, ~180ms smooth release, strictly 1.0f at rest).
+        public void UpdateDisplayRate(float dtSec, bool active)
         {
+            if (dtSec < 0.001f) dtSec = 0.001f;
+            else if (dtSec > 0.1f) dtSec = 0.1f;
+
             if (!active)
-            {
-                _zoom = (1.0f + 15.0f * _zoom) * 0.0625f;
-                if (_zoom > 0.998f) _zoom = 1.0f;
-                return;
-            }
+                _zoomTarget = 1.0f;
 
-            _frameCount++;
-            if (bigBeat)
-            {
-                _frameCount = 0;
-                _zoom = 1.0f - _bassJump;
-            }
+            // Relax target smoothly back toward 1.0f (~180ms release)
+            float releaseAlpha = 1.0f - (float)Math.Exp(-dtSec * 5.5);
+            _zoomTarget += (1.0f - _zoomTarget) * releaseAlpha;
 
-            float phase = (_frameCount % _bouncePeriod) / (float)_bouncePeriod;
-            float target = (float)Math.Sin(phase * (Math.PI * 2.0)) * _hover + (1.0f - _hover);
-            _zoom = (target + 15.0f * _zoom) * 0.0625f;
-            if (_zoom > 1.0f) _zoom = 1.0f;
-            else if (_zoom < 0.72f) _zoom = 0.72f;
+            // Smooth _zoom toward _zoomTarget with cushioned ~30ms attack / ~180ms release
+            float followAlpha = (_zoomTarget < _zoom)
+                ? (1.0f - (float)Math.Exp(-dtSec * 32.0))
+                : releaseAlpha;
+            _zoom += (_zoomTarget - _zoom) * followAlpha;
+
+            if (_zoom < 0.955f) _zoom = 0.955f;
+            else if (_zoom > 1.0f) _zoom = 1.0f;
+
+            if ((1.0f - _zoom) < 0.0004f && (1.0f - _zoomTarget) < 0.0004f)
+            {
+                _zoom = 1.0f;
+                _zoomTarget = 1.0f;
+            }
         }
     }
 }

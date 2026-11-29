@@ -100,20 +100,47 @@ namespace AlchemyCore.SmokeTest
                     }
                     Console.WriteLine("AutoCycle + 20-tick zero-IDIV morph + 2-kernel chain: OK");
 
-                    // 3. Temporal SWAR Lerp256 interpolation (frac256 in [3..253]) + BassBounce zoom crop
+                    // 3. Temporal SWAR Lerp256 interpolation (frac256 in [3..253]) + gentle musical BassBounce zoom crop
                     backend.AutoCycleEnabled = false;
                     backend.DeterministicStepMode = false;
                     backend.SelectPreset(3, true); // Preset 3 enables BassBounce
+
+                    // 3a. With silence / flat quiet audio, BassBounceZoom must rest strictly at 1.0f (no unmotivated idle zoom!)
+                    AimpVisualData silentVd = AimpVisualData.Create();
                     for (int f = 0; f < 30; f++)
                     {
-                        // Drive bigBeat spikes so BassBounce zoom < 0.996 triggers
-                        audio.StepDeterministic(ref vd, settings, 1.0 / 32.0);
-                        if (f >= 20)
+                        backend.DrawToBgraDeterministic(bgraPtr, width, height, ref silentVd, 0.0156f);
+                        if (backend.BassBounceZoom != 1.0f)
                         {
-                            for (int b = 1; b <= 10; b++) vd.Spectrum[512 + b] = 0.98f;
+                            Console.Error.WriteLine("FAIL: Unmotivated idle BassBounce zoom in silence: " + backend.BassBounceZoom);
+                            return 18;
                         }
-                        // Half-step 15.6ms -> alternates sub-frame SWAR interpolation (frac256 ~ 128) & sim ticks!
+                    }
+
+                    // 3b. With a genuine strong low-frequency bass kick, BassBounce eases smoothly into [0.955..0.995]
+                    float minZoomSeen = 1.0f;
+                    for (int f = 0; f < 30; f++)
+                    {
+                        audio.StepDeterministic(ref vd, settings, 1.0 / 32.0);
+                        if (f < 12)
+                        {
+                            for (int b = 0; b < 768; b++) vd.Spectrum[b] = 0.02f;
+                            vd.Peaks[0] = 0.02f;
+                            vd.Peaks[1] = 0.02f;
+                        }
+                        else if (f == 12)
+                        {
+                            for (int b = 1; b <= 6; b++) vd.Spectrum[512 + b] = 0.95f;
+                            vd.Peaks[0] = 0.90f;
+                            vd.Peaks[1] = 0.90f;
+                        }
                         backend.DrawToBgraDeterministic(bgraPtr, width, height, ref vd, 0.0156f);
+                        if (backend.BassBounceZoom < minZoomSeen) minZoomSeen = backend.BassBounceZoom;
+                    }
+                    if (minZoomSeen >= 0.995f || minZoomSeen < 0.955f)
+                    {
+                        Console.Error.WriteLine("FAIL: BassBounce musical zoom out of gentle range [0.955..0.995]: minZoom=" + minZoomSeen);
+                        return 19;
                     }
                     // Verify output pointer has opaque alpha
                     byte[] sampleBytes = new byte[64];
@@ -126,7 +153,7 @@ namespace AlchemyCore.SmokeTest
                             return 4;
                         }
                     }
-                    Console.WriteLine("Temporal SWAR Lerp256 + BassBounce zoom crop: OK");
+                    Console.WriteLine(string.Format("Temporal SWAR Lerp256 + gentle BassBounce zoom (silence=1.000, kick={0:F4}): OK", minZoomSeen));
 
                     // 4. DrawToBgra bounds guards (IntPtr.Zero, width < 64, height < 64, width > 3840)
                     IntPtr sentinel = Marshal.AllocHGlobal(16);
@@ -275,11 +302,26 @@ namespace AlchemyCore.SmokeTest
                     Console.WriteLine("AlchemyStyle (ClassicWmp / PsychedelicFlow / DeepTrance) + ChromaticPulse: OK");
                 }
 
-                // 7. AppSettings atomic SaveTo/LoadFrom round-trip + comma-decimal + NaN/Inf + v1 migration
+                // 7. AppSettings Classic WMP defaults + atomic SaveTo/LoadFrom round-trip + comma-decimal + NaN/Inf + v1 migration
                 string tmpIni = Path.Combine(Path.GetTempPath(), "alchemy_test_" + Guid.NewGuid().ToString("N") + ".ini");
                 try
                 {
                     AppSettings orig = new AppSettings();
+                    if (orig.AlchemyStyle != AlchemyStyle.ClassicWmp ||
+                        orig.UpscaleMode != UpscaleMode.Bicubic ||
+                        orig.RenderScalePercent != 75 ||
+                        Math.Abs(orig.SharpenStrength - 0.30f) > 0.001f ||
+                        Math.Abs(orig.GlowStrength - 0.22f) > 0.001f ||
+                        Math.Abs(orig.Brightness - 1.00f) > 0.001f ||
+                        Math.Abs(orig.Contrast - 1.05f) > 0.001f ||
+                        Math.Abs(orig.Saturation - 1.05f) > 0.001f ||
+                        orig.OscillationMode != OscillationMode.Auto ||
+                        orig.FramePacing != FramePacingMode.VSync)
+                    {
+                        Console.Error.WriteLine("FAIL: AppSettings defaults do not match Classic WMP preset");
+                        return 17;
+                    }
+
                     orig.Language = "en";
                     orig.Brightness = float.NaN; // Should clamp safely
                     orig.Contrast = float.PositiveInfinity;
