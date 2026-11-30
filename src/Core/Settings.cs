@@ -89,15 +89,31 @@ namespace AlchemyWallpaper.Core
             return DefaultLanguage();
         }
 
-        public static string SettingsPath
+        public static string SettingsDirectory
         {
             get
             {
-                string dir = Path.Combine(
+#if NETCOREAPP
+                if (System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.OSX))
+                {
+                    string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                    return Path.Combine(home, "Library", "Application Support", "AlchemyWallpaper");
+                }
+                if (System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Linux))
+                {
+                    string cfg = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                    return Path.Combine(cfg, "alchemy-wallpaper");
+                }
+#endif
+                return Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "AlchemyWallpaper");
-                return Path.Combine(dir, "settings.ini");
             }
+        }
+
+        public static string SettingsPath
+        {
+            get { return Path.Combine(SettingsDirectory, "settings.ini"); }
         }
 
         // Resets visual, audio, and system settings to exact Classic WMP defaults while preserving Language.
