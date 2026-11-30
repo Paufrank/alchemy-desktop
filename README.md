@@ -8,7 +8,10 @@
 
 <p>
   <a href="https://github.com/Paufrank/alchemy-desktop/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v3.3.0-1f8ef1?style=for-the-badge" alt="Release v3.3.0" />
+    <img src="https://img.shields.io/github/v/release/Paufrank/alchemy-desktop?style=for-the-badge&color=1f8ef1&label=Release" alt="Latest Release" />
+  </a>
+  <a href="https://github.com/Paufrank/alchemy-desktop/actions/workflows/build-and-release.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/Paufrank/alchemy-desktop/build-and-release.yml?style=for-the-badge&label=CI%20Win%20%2F%20macOS%20%2F%20Linux" alt="CI Win / macOS / Linux" />
   </a>
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20(24H2%2B)-0078D6?style=for-the-badge&logo=windows" alt="Windows 10 / 11 (24H2+)" />
   <img src="https://img.shields.io/badge/macOS-13%2B%20Apple%20Silicon-111827?style=for-the-badge&logo=apple" alt="macOS 13+ Apple Silicon" />
@@ -60,6 +63,23 @@
     </td>
   </tr>
 </table>
+
+---
+
+## Quick Start / Установка (Windows & macOS)
+
+### Windows 10 / 11 (x64)
+1. Download **[AlchemyWallpaper.exe](https://github.com/Paufrank/alchemy-desktop/releases/latest/download/AlchemyWallpaper.exe)** (portable single file, no installer needed).
+2. Double-click to launch — if Windows Defender SmartScreen prompts on first run, click **More info → Run anyway** (*Подробнее → Выполнить в любом случае*).
+3. The live wallpaper attaches behind your desktop icons immediately; closing the settings panel minimizes to the **system tray**, and optional **Autostart with Windows** (`--minimized`) is available in the **System** tab.
+
+### macOS 13+ (Apple Silicon `arm64`)
+1. Download **[AlchemyDesktop-macOS-arm64.dmg](https://github.com/Paufrank/alchemy-desktop/releases/latest/download/AlchemyDesktop-macOS-arm64.dmg)** and drag **Alchemy Desktop.app** into **Applications**.
+2. Run the one-time Gatekeeper command in Terminal (required for unsigned open-source builds):
+   ```bash
+   xattr -cr "/Applications/Alchemy Desktop.app"
+   ```
+3. Launch **Alchemy Desktop** from Applications. On **macOS 14.2+**, grant **System Audio Recording** when prompted to react live to Mac playback (or use the built-in oscillators immediately on macOS 13–15). Control anytime from the **Menu Bar** orb icon and enable **Launch at Login** in the **System** tab.
 
 ---
 
